@@ -25,16 +25,20 @@
 │       ├── adapters.py   AGENTS.md / CLAUDE.md / SKILL.md / Cursor / Copilot managed output
 │       ├── detect.py session.py report.py
 ├── migrations/           Alembic (0001 initial schema; PostgreSQL-only GIN index)
-├── seed/security/        18 rules, 7 guides, 4 packs, 1 agent, categories, collections (original text)
+├── seed/security/        18 rules, 7 guides, 4 packs, Security Agent, categories, collections (original text)
+├── seed/engineering/     13 rules, 2 guides, 2 packs, Backend/API Agent and OOP Agent
+├── docker/               api.Dockerfile, web.Dockerfile (nginx), nginx.conf
+├── docker-compose.yml    db, setup (bootstrap), api, worker, web
 ├── apps/admin-web/       React + TS + Vite admin panel
 ├── tests/
 │   ├── core/             condition truth tables, release determinism/tamper, resolver, gate
 │   ├── api/              auth/RBAC/CSRF, lifecycle, imports, packs/agents, release slice, audit chain
 │   ├── e2e/              admin → publish → sync → check → remediate, with real tools and git
+│   ├── cli/              bundled Semgrep rulesets against annotated fixtures
 │   └── fixtures/semgrep/ inputs for ruleset tests
 ├── scripts/              dev_bootstrap.py, smoke_panel.py
 ├── templates/github-actions/   policy-registry-verify.yml, project-security-gate.yml
-├── .github/workflows/ci.yml    tests (SQLite + PostgreSQL), migrations, self-scan, admin-web build
+├── .github/workflows/ci.yml    tests (SQLite + PostgreSQL), migrations, self-scan, admin-web build, compose smoke
 └── docs/                 deliverables 1–12, analysis/, openapi.json, STATUS.md, operations.md, decisions.md
 ```
 

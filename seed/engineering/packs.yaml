@@ -1,0 +1,10 @@
+- key: engineering-backend-api
+  name: Backend and API engineering
+  layer: domain
+  description: Reliability and contract rules for services and APIs.
+  rules: [ENG-API-001, ENG-API-002, ENG-API-003, ENG-API-004, ENG-API-005, ENG-API-006, ENG-API-007]
+- key: engineering-oop
+  name: Object-oriented design and SOLID
+  layer: domain
+  description: Maintainability and design rules for object-oriented code.
+  rules: [ENG-OOP-001, ENG-OOP-002, ENG-OOP-003, ENG-OOP-004, ENG-OOP-005, ENG-OOP-006]

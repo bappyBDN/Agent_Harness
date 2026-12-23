@@ -44,37 +44,45 @@ class Base(DeclarativeBase):
     pass
 
 
-_engine: Engine | None = None
-_SessionLocal: sessionmaker[Session] | None = None
+class _Database:
+    """The process's configured engine and session factory (set once by configure())."""
+
+    engine: Engine | None = None
+    sessions: sessionmaker[Session] | None = None
+
+
+_state = _Database()
 
 
 def configure(database_url: str) -> Engine:
-    global _engine, _SessionLocal
     kwargs: dict = {"pool_pre_ping": True}
     if database_url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
-    _engine = create_engine(database_url, **kwargs)
+    engine = create_engine(database_url, **kwargs)
     if database_url.startswith("sqlite"):
 
-        @event.listens_for(_engine, "connect")
+        @event.listens_for(engine, "connect")
         def _fk(dbapi_conn, _):  # pragma: no cover - trivial
             cur = dbapi_conn.cursor()
             cur.execute("PRAGMA foreign_keys=ON")
             cur.execute("PRAGMA journal_mode=WAL")
             cur.close()
 
-    _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
-    return _engine
+    _state.engine = engine
+    _state.sessions = sessionmaker(bind=engine, expire_on_commit=False)
+    return engine
 
 
 def get_engine() -> Engine:
-    assert _engine is not None, "database not configured"
-    return _engine
+    if _state.engine is None:
+        raise RuntimeError("database not configured")
+    return _state.engine
 
 
 def session_factory() -> sessionmaker[Session]:
-    assert _SessionLocal is not None, "database not configured"
-    return _SessionLocal
+    if _state.sessions is None:
+        raise RuntimeError("database not configured")
+    return _state.sessions
 
 
 def get_db() -> Iterator[Session]:

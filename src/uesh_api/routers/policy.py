@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from uesh_core.schema import ALLOWED_AGENT_TOOLS, PROHIBITED_AGENT_ACTIONS, AgentArtifact
+from uesh_core.schema import (ALLOWED_AGENT_TOOLS, AVAILABLE_AGENT_ROLES, PLANNED_AGENT_ROLES, PROHIBITED_AGENT_ACTIONS,
+                              AgentArtifact)
 from uesh_core.validators_catalog import CATALOG, validate_binding_config
 
 from ..config import Settings, get_settings
@@ -212,7 +213,7 @@ class AgentContentIn(In):
 class AgentCreateIn(AgentContentIn):
     key: str = Field(pattern=r"^[a-z0-9][a-z0-9\-]{1,63}$")
     name: str = Field(min_length=2, max_length=200)
-    role: Literal["security", "system_design", "database", "backend", "frontend", "ai_rag"] = "security"
+    role: Literal["security", "backend", "oop", "system_design", "database", "frontend", "ai_rag"] = "security"
 
 
 class AgentPatchIn(AgentContentIn):
@@ -224,8 +225,9 @@ AGENT_FIELDS = ("instructions", "pack_keys", "collection_keys", "allowed_tools",
 
 
 def _validate_agent(db: Session, key: str, name: str, role: str, body: AgentContentIn) -> dict[str, Any]:
-    if role != "security":
-        raise invalid(f"The {role} agent is planned for a later phase; only the security agent is available now")
+    if role not in AVAILABLE_AGENT_ROLES:
+        raise invalid(f"The {role} agent is planned for a later phase; available roles: "
+                      f"{', '.join(AVAILABLE_AGENT_ROLES)}")
     try:
         art = AgentArtifact(key=key, version=1, name=name, role=role, instructions=body.instructions,
                             packs=body.pack_keys, knowledge_collections=body.collection_keys,
@@ -277,8 +279,7 @@ def agent_out(a: Agent) -> dict[str, Any]:
 def agent_meta(_: Actor = Depends(require("read"))):
     return {"allowed_tools": list(ALLOWED_AGENT_TOOLS), "prohibited_actions": list(PROHIBITED_AGENT_ACTIONS),
             "model_modes": ["native_agent", "deterministic_only", "local_only", "remote_allowed"],
-            "roles_available": ["security"],
-            "roles_planned": ["system_design", "database", "backend", "frontend", "ai_rag"]}
+            "roles_available": list(AVAILABLE_AGENT_ROLES), "roles_planned": list(PLANNED_AGENT_ROLES)}
 
 
 @router.get("/agents")
@@ -289,6 +290,31 @@ def list_agents(_: Actor = Depends(require("read")), db: Session = Depends(get_d
 @router.get("/agents/{key}")
 def get_agent(key: str, _: Actor = Depends(require("read")), db: Session = Depends(get_db)):
     return agent_out(_agent(db, key))
+
+
+@router.get("/agents/{key}/coverage")
+def agent_coverage(key: str, version: int | None = Query(None, ge=1), _: Actor = Depends(require("read")),
+                   db: Session = Depends(get_db)):
+    """The rules an agent version brings in through its packs.
+
+    Uses each pack's latest approved version (what a release would contain) and reports packs with no approved
+    version instead of guessing their contents.
+    """
+    a = _agent(db, key)
+    v = version_or_404(a.versions, version, "agent") if version else a.versions[-1]
+    packs, rules, missing = [], {}, []
+    for pk in v.pack_keys:
+        pack = db.execute(select(RulePack).where(RulePack.key == pk)).scalar_one_or_none()
+        approved = lifecycle.latest_approved(pack.versions) if pack else None
+        if approved is None:
+            missing.append(pk)
+            continue
+        packs.append({"key": pk, "name": pack.name, "layer": pack.layer, "version": approved.version_no})
+        for item in pack_version_out(approved)["items"]:
+            entry = rules.setdefault(item["rule_id"], {**item, "packs": []})
+            entry["packs"].append(pk)
+    return {"agent": a.key, "version": v.version_no, "packs": packs, "packs_without_approved_version": missing,
+            "rules": sorted(rules.values(), key=lambda r: r["rule_id"])}
 
 
 @router.post("/agents", status_code=201)

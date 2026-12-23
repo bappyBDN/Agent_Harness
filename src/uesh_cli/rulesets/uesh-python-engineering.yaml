@@ -1,0 +1,79 @@
+# UESH-authored Semgrep rules for backend/API and OOP engineering rules (Apache-2.0).
+# Each rule maps to a published UESH rule ID; messages name the fix.
+rules:
+  - id: uesh.python.http-no-timeout
+    languages: [python]
+    severity: WARNING
+    message: Outbound HTTP call without an explicit timeout can hang a worker indefinitely. Pass timeout= (ENG-API-001).
+    patterns:
+      - pattern-either:
+          - pattern: requests.$METHOD(...)
+          - pattern: httpx.$METHOD(...)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(get|post|put|patch|delete|head|options|request)$
+      - pattern-not: requests.$METHOD(..., timeout=$T, ...)
+      - pattern-not: httpx.$METHOD(..., timeout=$T, ...)
+
+  - id: uesh.python.swallowed-exception
+    languages: [python]
+    severity: WARNING
+    message: An exception is caught and silently discarded. Log it with context, handle it, or let it propagate (ENG-API-003).
+    pattern-either:
+      - pattern: |
+          try:
+              ...
+          except:
+              pass
+      - pattern: |
+          try:
+              ...
+          except $E:
+              pass
+      - pattern: |
+          try:
+              ...
+          except $E as $V:
+              pass
+
+  - id: uesh.python.untyped-request-body
+    languages: [python]
+    severity: WARNING
+    message: The request body is parsed as raw JSON. Declare a typed request model (e.g. a Pydantic class) so input is validated at the boundary (ENG-API-004).
+    pattern-either:
+      - pattern: await $REQ.json()
+      - pattern: $REQ.get_json(...)
+
+  - id: uesh.python.mutable-default-argument
+    languages: [python]
+    severity: WARNING
+    message: A mutable default argument is shared across calls. Default to None and create the object inside the function (ENG-OOP-001).
+    pattern-either:
+      - pattern: |
+          def $F(..., $ARG=[], ...):
+              ...
+      - pattern: |
+          def $F(..., $ARG={}, ...):
+              ...
+      - pattern: |
+          def $F(..., $ARG=set(), ...):
+              ...
+      - pattern: |
+          def $F(..., $ARG=list(), ...):
+              ...
+      - pattern: |
+          def $F(..., $ARG=dict(), ...):
+              ...
+
+  - id: uesh.python.wildcard-import
+    languages: [python]
+    severity: WARNING
+    message: Wildcard imports hide a module's real dependencies and can shadow names. Import the names you use (ENG-OOP-002).
+    pattern: from $M import *
+
+  - id: uesh.python.global-mutation
+    languages: [python]
+    severity: WARNING
+    message: Module-level state is mutated through `global`. Pass state explicitly or encapsulate it in an object (ENG-OOP-003).
+    # A regex, because Semgrep's `global $X` pattern also matches `nonlocal`, which is not module state.
+    pattern-regex: (?m)^[ \t]*global[ \t]+\w

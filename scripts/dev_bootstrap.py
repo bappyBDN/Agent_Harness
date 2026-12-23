@@ -25,7 +25,7 @@ from uesh_api import audit, db  # noqa: E402
 from uesh_api.config import get_settings  # noqa: E402
 from uesh_api.models import User, UserRole  # noqa: E402
 from uesh_api.security import hash_password  # noqa: E402
-from uesh_api.seed import load_seed  # noqa: E402
+from uesh_api.seed import DEFAULT_SEED_ROOTS, load_seeds  # noqa: E402
 
 USERS = [
     ("owner@uesh.local", "Olu Owner", ["owner"]),
@@ -59,14 +59,14 @@ def main() -> None:
                          details={"email": email, "roles": roles})
             lines.append(f"{email}\t{pw}\t{','.join(roles)}")
         s.commit()
-        summary = load_seed(s, ROOT / "seed" / "security", "author@uesh.local")
+        summary = load_seeds(s, [ROOT / r for r in DEFAULT_SEED_ROOTS], "author@uesh.local")
         s.commit()
     cred = Path("var/dev-credentials.txt")
     cred.write_text("# local development only\n" + "\n".join(lines) + "\n", encoding="utf-8")
     try:
         cred.chmod(0o600)
-    except OSError:
-        pass
+    except OSError as exc:  # e.g. filesystems without POSIX modes; the file stays in the git-ignored var/
+        print(f"note: could not restrict permissions on {cred}: {exc}")
     print(f"seeded drafts: {summary}")
     print(f"credentials written to {cred.resolve()}")
 

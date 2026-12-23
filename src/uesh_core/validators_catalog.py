@@ -25,7 +25,7 @@ class GitleaksConfig(_Strict):
 
 
 class SemgrepConfig(_Strict):
-    ruleset: Literal["uesh-python-security", "uesh-js-security"]
+    ruleset: Literal["uesh-python-security", "uesh-js-security", "uesh-python-engineering"]
     rule_ids: list[str] = Field(default_factory=list, max_length=50)
 
     @field_validator("rule_ids")

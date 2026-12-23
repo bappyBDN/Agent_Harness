@@ -132,7 +132,8 @@ def build_plan(task: str, task_type: str, stage: str, applied: list[Resolution],
     excerpts = index.search(query, linked_docs, max_excerpts)
 
     lines = [
-        f"# UESH security plan", "",
+        "# UESH plan", "",
+        f"- Agent: {agent.name} (`{agent.key}@{agent.version}`, role {agent.role})" if agent else "- Agent: none",
         f"- Task: {task}",
         f"- Task type: `{task_type}` · stage: `{stage}`",
         f"- Policy release: `{release_key}` (verified)",
@@ -173,6 +174,7 @@ def build_plan(task: str, task_type: str, stage: str, applied: list[Resolution],
     mandatory_ids = sorted(r.rule.id for r in applied)
     data = {
         "task": task, "task_type": task_type, "stage": stage, "release_key": release_key,
+        "agent": {"key": agent.key, "version": agent.version, "role": agent.role} if agent else None,
         "applied_rules": mandatory_ids, "required_checks": required, "excerpts": included,
         "measurement": {
             "method": "estimate: characters / 4 (not provider-measured)",

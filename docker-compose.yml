@@ -1,0 +1,110 @@
+# UESH control plane: PostgreSQL, one-shot setup, API, publish worker and the admin panel.
+#
+#   1. In the git-ignored .env, set POSTGRES_PASSWORD and, for the first run, UESH_BOOTSTRAP_OWNER_EMAIL and
+#      UESH_BOOTSTRAP_PASSWORD (all settings: docs/operations.md).
+#   2. docker compose up -d --build
+#   3. Open http://localhost:8080 (only the admin panel port is published, bound to 127.0.0.1).
+#
+# To use an external PostgreSQL such as Neon instead of the bundled one, set UESH_COMPOSE_DATABASE_URL in .env
+# (postgresql+psycopg://USER:PASSWORD@HOST/DB?sslmode=require). The bundled db service still starts but is unused.
+
+name: uesh
+
+x-uesh-env: &uesh-env
+  UESH_ENVIRONMENT: ${UESH_ENVIRONMENT:-dev}
+  UESH_DATABASE_URL: ${UESH_COMPOSE_DATABASE_URL:-postgresql+psycopg://uesh:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/uesh}
+  # Browsers accept Secure cookies on http://localhost. Use HTTPS in front of the panel for any other host.
+  UESH_COOKIE_SECURE: ${UESH_COOKIE_SECURE:-true}
+  UESH_CORS_ORIGINS: '["http://localhost:${UESH_WEB_PORT:-8080}"]'
+  HOME: /tmp
+  UESH_ALLOW_SELF_APPROVAL: "false"
+  UESH_REGISTRY_PATH: /app/var/policy-registry
+  UESH_SIGNING_KEY_PATH: /app/var/keys/release_signing.pem
+  UESH_REGISTRY_REMOTE: ${UESH_REGISTRY_REMOTE:-}
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: uesh
+      POSTGRES_USER: uesh
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U uesh -d uesh"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [backend]
+
+  # Migrations, signing key, first owner and (optionally) seed drafts. Idempotent; exits when done.
+  setup:
+    build: {context: ., dockerfile: docker/api.Dockerfile}
+    image: uesh-api:local
+    command: ["uesh-admin", "bootstrap", "${UESH_SEED_FLAG:---seed}"]
+    environment:
+      <<: *uesh-env
+      UESH_BOOTSTRAP_OWNER_EMAIL: ${UESH_BOOTSTRAP_OWNER_EMAIL:-}
+      UESH_BOOTSTRAP_PASSWORD: ${UESH_BOOTSTRAP_PASSWORD:-}
+    volumes:
+      - uesh-var:/app/var
+    depends_on:
+      db: {condition: service_healthy}
+    networks: [backend]
+    restart: "no"
+
+  api:
+    image: uesh-api:local
+    restart: unless-stopped
+    environment:
+      <<: *uesh-env
+      UESH_RUN_WORKER_IN_PROCESS: "false"
+    volumes:
+      - uesh-var:/app/var
+    depends_on:
+      setup: {condition: service_completed_successfully}
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [backend, frontend]
+
+  # Publishes approved releases (signs, commits and tags them in the git registry on the shared volume).
+  worker:
+    image: uesh-api:local
+    restart: unless-stopped
+    command: ["uesh-admin", "worker", "--interval", "2"]
+    environment:
+      <<: *uesh-env
+    volumes:
+      - uesh-var:/app/var
+    depends_on:
+      setup: {condition: service_completed_successfully}
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck: {disable: true}
+    networks: [backend]
+
+  web:
+    build: {context: ., dockerfile: docker/web.Dockerfile}
+    image: uesh-web:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${UESH_WEB_PORT:-8080}:8080"
+    depends_on:
+      api: {condition: service_healthy}
+    read_only: true
+    tmpfs: [/tmp, /var/cache/nginx, /var/run]
+    networks: [frontend]
+
+volumes:
+  pgdata:
+  uesh-var:
+
+networks:
+  backend:
+  frontend:

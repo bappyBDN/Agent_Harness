@@ -15,6 +15,8 @@ from .security import permissions_for
 
 
 def _load(path: Path):
+    if not path.exists():  # a seed folder may provide only some of the files
+        return []
     with open(path, encoding="utf-8") as fh:
         return yaml.safe_load(fh) or []
 
@@ -72,3 +74,15 @@ def load_seed(db: Session, root: Path, author_email: str) -> dict[str, int]:
         except ApiError as exc:
             raise SystemExit(f"agent {a['key']}: {exc.message} {exc.details}") from exc
     return summary
+
+
+DEFAULT_SEED_ROOTS = ("seed/security", "seed/engineering")
+
+
+def load_seeds(db: Session, roots: list[Path], author_email: str) -> dict[str, int]:
+    """Load several seed folders in order (later folders may reference earlier categories and packs)."""
+    total: dict[str, int] = {}
+    for root in roots:
+        for k, v in load_seed(db, root, author_email).items():
+            total[k] = total.get(k, 0) + v
+    return total

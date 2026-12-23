@@ -97,7 +97,7 @@ export function ReleasesList() {
       {can("releases.create") && (
         <div className="panel">
           <h2>Build a release candidate</h2>
-          <p className="small muted">Collects the latest approved version of each active pack, its rules, their linked guides, the agent profile and current exceptions. Validation runs before anything is saved.</p>
+          <p className="small muted">Collects the latest approved version of each active pack, its rules, their linked guides, the agent profiles and current exceptions. Validation runs before anything is saved.</p>
           <div className="row">
             <input type="text" placeholder="Release notes" value={notes} onChange={(e) => setNotes(e.target.value)} style={{ maxWidth: 480 }} aria-label="Release notes" />
             <button className="btn primary" disabled={create.isPending} onClick={() => create.mutate()}>Build candidate</button>

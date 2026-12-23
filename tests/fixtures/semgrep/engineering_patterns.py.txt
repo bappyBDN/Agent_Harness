@@ -1,0 +1,68 @@
+import httpx
+import requests
+from os.path import *  # expect: uesh.python.wildcard-import
+
+COUNTER = 0
+
+
+def fetch(url):
+    return requests.get(url)  # expect: uesh.python.http-no-timeout
+
+
+def fetch_ok(url):
+    return requests.get(url, timeout=5)
+
+
+def post_x(url, body):
+    return httpx.post(url, json=body)  # expect: uesh.python.http-no-timeout
+
+
+def client_ok(url):
+    with httpx.Client(timeout=5) as c:
+        return c.get(url)
+
+
+def load(path):
+    try:  # expect: uesh.python.swallowed-exception
+        return open(path).read()
+    except OSError:
+        pass
+
+
+def load_ok(path, log):
+    try:
+        return open(path).read()
+    except OSError:
+        log.exception("could not read %s", path)
+        raise
+
+
+async def create(request):
+    data = await request.json()  # expect: uesh.python.untyped-request-body
+    return data
+
+
+def add(item, bucket=[]):  # expect: uesh.python.mutable-default-argument
+    bucket.append(item)
+    return bucket
+
+
+def add_ok(item, bucket=None):
+    bucket = [] if bucket is None else bucket
+    bucket.append(item)
+    return bucket
+
+
+def bump():
+    global COUNTER  # expect: uesh.python.global-mutation
+    COUNTER += 1
+
+
+def counter_ok():
+    total = 0
+
+    def inc():
+        nonlocal total
+        total += 1
+    inc()
+    return total

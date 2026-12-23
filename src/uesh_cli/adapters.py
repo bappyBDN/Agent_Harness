@@ -31,36 +31,69 @@ class Target:
 TARGETS: dict[str, tuple[Target, ...]] = {
     "codex": (Target("AGENTS.md", "section", "plain"),),
     "claude-code": (Target("CLAUDE.md", "section", "plain"),
-                    Target(".claude/skills/uesh-security/SKILL.md", "file", "skill")),
-    "cursor": (Target(".cursor/rules/uesh-security.mdc", "file", "cursor"),),
+                    Target(".claude/skills/uesh-policy/SKILL.md", "file", "skill")),
+    "cursor": (Target(".cursor/rules/uesh-policy.mdc", "file", "cursor"),),
     "copilot": (Target(".github/copilot-instructions.md", "section", "plain"),),
 }
 EXPERIMENTAL = {"cursor", "copilot"}
 
 
-def render_body(release_key: str, agent: AgentArtifact | None, applied: list[Resolution]) -> str:
-    ordered = sorted(applied, key=lambda r: (["critical", "high", "medium", "low"].index(r.rule.severity), r.rule.id))
-    directives = "\n".join(f"- **{r.rule.id}@{r.rule.version}** [{r.rule.severity}]: {r.rule.short_directive}"
-                           for r in ordered) or "- (no rules apply under the current profile)"
-    instructions = agent.instructions.strip() if agent else "Follow the directives below."
-    return f"""## UESH security policy
+SEVERITIES = ["critical", "high", "medium", "low"]
+
+
+def agent_rule_ids(snap, agent: AgentArtifact | None) -> set[str]:
+    """Rule IDs covered by an agent's packs in this release."""
+    if agent is None:
+        return set()
+    keys = set(agent.packs)
+    return {ref.id for p in snap.packs if p.key in keys for ref in p.rules}
+
+
+def rules_for_agent(snap, agent: AgentArtifact | None, applied: list[Resolution]) -> list[Resolution]:
+    """The agent's own applicable rules plus every applicable mandatory rule (never dropped)."""
+    ids = agent_rule_ids(snap, agent)
+    return [r for r in applied if r.rule.id in ids or r.rule.is_mandatory] if agent else list(applied)
+
+
+def _directives(rules: list[Resolution]) -> str:
+    ordered = sorted(rules, key=lambda r: (SEVERITIES.index(r.rule.severity), r.rule.id))
+    return "\n".join(f"- **{r.rule.id}@{r.rule.version}** [{r.rule.severity}, {r.effective_mode}]: "
+                     f"{r.rule.short_directive}" for r in ordered)
+
+
+def render_body(release_key: str, agents: list[AgentArtifact], applied: list[Resolution], snap=None) -> str:
+    """One managed block: a section per enabled agent, then any applicable rule no agent covers."""
+    sections, covered = [], set()
+    for agent in agents:
+        ids = agent_rule_ids(snap, agent) if snap is not None else {r.rule.id for r in applied}
+        own = [r for r in applied if r.rule.id in ids]
+        covered |= {r.rule.id for r in own}
+        sections.append(f"""### {agent.name} (`{agent.key}@{agent.version}`, role: {agent.role})
+
+{agent.instructions.strip()}
+
+Directives this agent owns:
+
+{_directives(own) or "- (none apply under the current profile)"}
+""")
+    rest = [r for r in applied if r.rule.id not in covered]
+    if rest or not agents:
+        sections.append("### Other applicable directives\n\n" + (_directives(rest) or "- (none)") + "\n")
+    mandatory = [r for r in applied if r.rule.is_mandatory]
+    return f"""## UESH engineering and security policy
 
 Generated from verified policy release `{release_key}`. Do not edit this block; run
 `harness adapters install` to regenerate it after `harness sync`.
 
-### Security agent instructions
+Mandatory directives ({len(mandatory)}) apply to every task, whichever agent is working.
 
-{instructions}
-
-### Mandatory directives for this project
-
-{directives}
-
+{chr(10).join(sections)}
 ### Workflow
 
-1. Before coding a change, run `harness plan --task "<what you are doing>"` and read `.harness/context/plan.md`.
-2. After coding, run `harness check --changed`. BLOCKED means a confirmed violation; INCOMPLETE means a
-   required check did not run or a human review is pending. Neither is a pass.
+1. Before coding a change, run `harness plan --agent <agent-key> --task "<what you are doing>"` and read
+   `.harness/context/plan.md`.
+2. After coding, run `harness check`. BLOCKED means a confirmed violation; INCOMPLETE means a required check did
+   not run or a human review is pending. Neither is a pass. UNVERIFIED rules had nothing that verified them.
 3. Never edit `harness.yaml` policy settings, `harness.lock`, cached releases or this block to make a check pass.
 """
 
@@ -68,10 +101,11 @@ Generated from verified policy release `{release_key}`. Do not edit this block; 
 def _wrap(target: Target, body: str) -> str:
     managed = f"{START}\n{body.rstrip()}\n{END}\n"
     if target.wrapper == "skill":
-        return ("---\nname: uesh-security\ndescription: Apply the project's approved UESH security policy when planning,"
-                " writing or reviewing code changes, and run the harness security checks.\n---\n\n" + managed)
+        return ("---\nname: uesh-policy\ndescription: Apply the project's approved UESH security and engineering policy"
+                " (security, backend/API and OOP agents) when planning, writing or reviewing code changes, and run the"
+                " harness checks.\n---\n\n" + managed)
     if target.wrapper == "cursor":
-        return "---\ndescription: UESH security policy (generated)\nglobs: \"\"\nalwaysApply: true\n---\n\n" + managed
+        return "---\ndescription: UESH engineering and security policy (generated)\nglobs: \"\"\nalwaysApply: true\n---\n\n" + managed
     return managed
 
 

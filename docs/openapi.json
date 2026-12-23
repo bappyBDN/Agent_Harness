@@ -72,9 +72,10 @@
       "default": "security",
       "enum": [
        "security",
+       "backend",
+       "oop",
        "system_design",
        "database",
-       "backend",
        "frontend",
        "ai_rag"
       ],
@@ -1508,6 +1509,61 @@
      }
     },
     "summary": "Get Agent"
+   }
+  },
+  "/api/v1/agents/{key}/coverage": {
+   "get": {
+    "description": "The rules an agent version brings in through its packs.\n\nUses each pack's latest approved version (what a release would contain) and reports packs with no approved\nversion instead of guessing their contents.",
+    "operationId": "agent_coverage_api_v1_agents__key__coverage_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "key",
+      "required": true,
+      "schema": {
+       "title": "Key",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "version",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "minimum": 1,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Version"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Agent Coverage"
    }
   },
   "/api/v1/agents/{key}/versions": {

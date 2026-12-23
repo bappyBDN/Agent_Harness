@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from uesh_core.conditions import RISK_ORDER, normalize_path
 
@@ -47,7 +47,15 @@ class PolicyConfig(_M):
     packs: list[str] = Field(default_factory=list)
     disabled_rules: list[str] = Field(default_factory=list)
     trusted_keys: list[str] = Field(default_factory=list, min_length=1)
-    agent: str = "security-agent"
+    agents: list[str] = Field(default_factory=lambda: ["security-agent"], min_length=1, max_length=10)
+    agent: str | None = None  # legacy single-agent field; merged into `agents`
+
+    @model_validator(mode="after")
+    def _merge_legacy_agent(self) -> "PolicyConfig":
+        if self.agent and self.agent not in self.agents:
+            self.agents = [self.agent, *self.agents]
+        self.agent = None
+        return self
 
 
 class TestSuite(_M):

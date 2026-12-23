@@ -1,0 +1,3 @@
+# Original UESH guides (Apache-2.0), written for this project.
+- {public_id: KB-BACKEND-API, collection: engineering, title: "Backend and API engineering", file: backend-api.md, license: Apache-2.0, tags: [backend, api, reliability]}
+- {public_id: KB-OOP-SOLID, collection: engineering, title: "Object-oriented design and SOLID, pragmatically", file: oop-solid.md, license: Apache-2.0, tags: [oop, solid, design]}

@@ -215,7 +215,7 @@ def run_semgrep(cfg: HarnessConfig, scope: Scope, ruleset: str) -> RawRun:
     stage = Stage(scope, targets)
     try:
         p = run([path, "scan", "--config", str(rules_file), "--json", "--metrics", "off", "--disable-version-check",
-                 "--quiet", "--no-git-ignore", "--timeout", "60", str(stage.dir)], stage.dir, cfg.scan.timeout_seconds)
+                 "--quiet", "--no-git-ignore", "--disable-nosem", "--timeout", "60", str(stage.dir)], stage.dir, cfg.scan.timeout_seconds)
         if p.error or p.returncode not in (0, 1):
             return RawRun(CheckStatus.CHECK_ERROR, version, p.error or f"semgrep exited {p.returncode}: "
                           f"{p.stderr.strip()[-300:]}", p.duration_ms, [], len(targets))
@@ -253,7 +253,7 @@ def run_bandit(cfg: HarnessConfig, scope: Scope) -> RawRun:
         return early
     stage = Stage(scope, targets)
     try:
-        p = run([path, "-r", str(stage.dir), "-f", "json", "-q", "--exit-zero"], stage.dir, cfg.scan.timeout_seconds)
+        p = run([path, "-r", str(stage.dir), "-f", "json", "-q", "--exit-zero", "--ignore-nosec"], stage.dir, cfg.scan.timeout_seconds)
         if p.error or p.returncode != 0:
             return RawRun(CheckStatus.CHECK_ERROR, version, p.error or f"bandit exited {p.returncode}",
                           p.duration_ms, [], len(targets))

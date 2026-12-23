@@ -1,0 +1,19 @@
+# Never send local data, secrets or build output into an image.
+.git
+.env
+.env.*
+var/
+.venv/
+.tools/
+.harness/
+**/node_modules/
+apps/admin-web/dist/
+**/__pycache__/
+**/*.pyc
+*.egg-info/
+**/*.egg-info/
+.pytest_cache/
+*.pem
+*.db
+docs/
+tests/

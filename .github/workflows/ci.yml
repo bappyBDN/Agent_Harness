@@ -96,3 +96,34 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run build
+
+  docker-compose:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Throwaway settings (generated per run, never stored)
+        run: |
+          python - <<'PY'
+          import secrets
+          with open("ci-compose.env", "w") as fh:
+              fh.write(f"POSTGRES_PASSWORD={secrets.token_hex(16)}\n")
+              fh.write("UESH_BOOTSTRAP_OWNER_EMAIL=owner@example.com\n")
+              fh.write(f"UESH_BOOTSTRAP_PASSWORD={secrets.token_urlsafe(18)}Aa1\n")
+          PY
+      - name: Build and start the stack
+        run: docker compose --env-file ci-compose.env up -d --build --wait --wait-timeout 300
+      - name: Smoke test through the web proxy (owner -> reviewer -> release manager -> publish)
+        run: |
+          pip install httpx==0.28.1
+          export UESH_SMOKE_OWNER_EMAIL=owner@example.com
+          export UESH_SMOKE_OWNER_PASSWORD="$(grep ^UESH_BOOTSTRAP_PASSWORD ci-compose.env | cut -d= -f2-)"
+          python scripts/smoke_panel.py http://127.0.0.1:8080
+      - name: Logs on failure
+        if: failure()
+        run: docker compose --env-file ci-compose.env logs --no-color | tail -200
+      - name: Tear down
+        if: always()
+        run: docker compose --env-file ci-compose.env down -v

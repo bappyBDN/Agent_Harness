@@ -162,6 +162,10 @@ ALLOWED_AGENT_TOOLS = (
     "read_files", "read_diff", "run_registered_checks", "propose_edits", "apply_edits_with_approval",
     "search_knowledge", "write_report",
 )
+# Roles that ship in Phase 1; the others exist in the schema so content can be prepared, but cannot be created yet.
+AVAILABLE_AGENT_ROLES = ("security", "backend", "oop")
+PLANNED_AGENT_ROLES = ("system_design", "database", "frontend", "ai_rag")
+
 PROHIBITED_AGENT_ACTIONS = (
     "upload_private_source", "arbitrary_shell", "arbitrary_network", "change_tool_permissions",
     "install_unreviewed_code", "edit_protected_policy", "approve_own_exceptions", "push_or_deploy",
@@ -174,7 +178,7 @@ class AgentArtifact(Strict):
     key: str = Field(pattern=KEY_RE)
     version: int = Field(ge=1)
     name: str = Field(min_length=2, max_length=200)
-    role: Literal["security", "system_design", "database", "backend", "frontend", "ai_rag"] = "security"
+    role: Literal["security", "backend", "oop", "system_design", "database", "frontend", "ai_rag"] = "security"
     instructions: str = Field(min_length=20, max_length=20000)
     packs: list[str] = Field(default_factory=list, max_length=50)  # pack keys
     knowledge_collections: list[str] = Field(default_factory=list, max_length=50)

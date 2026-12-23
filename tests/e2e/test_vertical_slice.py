@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from uesh_api import db as dbmod
-from uesh_api.seed import load_seed
+from uesh_api.seed import load_seeds
 from uesh_api.services.releases import process_pending
 
 from ..api.helpers import ok
@@ -108,25 +108,27 @@ def test_admin_to_local_check_vertical_slice(login, settings, tmp_path):
 
     # ---- 1. admin: seed curated content as drafts, then review/approve through the API
     with dbmod.session_factory()() as s:
-        summary = load_seed(s, REPO / "seed" / "security", "author@example.test")
+        summary = load_seeds(s, [REPO / "seed" / "security", REPO / "seed" / "engineering"], "author@example.test")
         s.commit()
-    assert summary["rules"] == 18 and summary["documents"] == 7
+    assert summary["rules"] == 31 and summary["documents"] == 9 and summary["agents"] == 3
     _submit_all(author, "documents")
     _approve_everything(reviewer)
     _submit_all(author, "rules")
     _approve_everything(reviewer)
     from ..api.helpers import approve_pack
 
-    for key in ("security-baseline", "security-web-api", "security-saas", "security-ai"):
+    for key in ("security-baseline", "security-web-api", "security-saas", "security-ai", "engineering-backend-api",
+                "engineering-oop"):
         approve_pack(author, reviewer, key)
-    agent = ok(author.get("/agents/security-agent"))["versions"][0]
-    agent = ok(author.post("/agents/security-agent/versions/1/submit", json={"revision": agent["revision"]}))
-    ok(reviewer.post("/agents/security-agent/versions/1/review",
-                     json={"decision": "approved", "content_hash": agent["versions"][0]["content_hash"]}))
+    for key in ("security-agent", "backend-api-agent", "oop-agent"):
+        agent = ok(author.get(f"/agents/{key}"))["versions"][0]
+        agent = ok(author.post(f"/agents/{key}/versions/1/submit", json={"revision": agent["revision"]}))
+        ok(reviewer.post(f"/agents/{key}/versions/1/review",
+                         json={"decision": "approved", "content_hash": agent["versions"][0]["content_hash"]}))
 
     # ---- 2. release: candidate -> independent approval -> publish to signed git registry
     cand = ok(releaser.post("/releases", json={"notes": "pilot"}), 201)
-    assert cand["counts"] == {"rules": 18, "packs": 4, "agents": 1, "guides": 7, "exceptions": 0}
+    assert cand["counts"] == {"rules": 31, "packs": 6, "agents": 3, "guides": 9, "exceptions": 0}
     ok(reviewer.post(f"/releases/{cand['id']}/review", json={"decision": "approved",
                                                             "snapshot_hash": cand["snapshot_hash"]}))
     ok(releaser.post(f"/releases/{cand['id']}/publish", headers={"Idempotency-Key": "pilot-publish-1"}), 202)
@@ -146,8 +148,9 @@ def test_admin_to_local_check_vertical_slice(login, settings, tmp_path):
     (proj / "tests" / "test_authz.py").write_text(AUTHZ_TEST)
     (proj / "AGENTS.md").write_text("# Team notes\n\nKeep PRs small.\n")
     r = _harness(proj, "init", "--key", "pilot-saas", "--source", str(settings.registry_path),
-                 "--trusted-key", settings._public_key, "--packs", "security-web-api,security-saas",
-                 "--adapter", "codex,claude-code")
+                 "--trusted-key", settings._public_key, "--packs",
+                 "security-web-api,security-saas,engineering-backend-api,engineering-oop",
+                 "--agents", "security-agent,backend-api-agent,oop-agent", "--adapter", "codex,claude-code")
     assert r.returncode == 0, r.stderr + r.stdout
     import yaml
 
@@ -169,7 +172,10 @@ def test_admin_to_local_check_vertical_slice(login, settings, tmp_path):
     assert r.returncode == 0, r.stderr
     agents_md = (proj / "AGENTS.md").read_text()
     assert agents_md.startswith("# Team notes") and "SEC-TENANT-001@1" in agents_md  # user content preserved
-    assert (proj / ".claude" / "skills" / "uesh-security" / "SKILL.md").exists()
+    for name in ("UESH Security Agent", "UESH Backend and API Agent", "UESH OOP and Design Agent"):
+        assert f"### {name}" in agents_md
+    assert "ENG-API-001@1" in agents_md and "ENG-OOP-001@1" in agents_md
+    assert (proj / ".claude" / "skills" / "uesh-policy" / "SKILL.md").exists()
 
     r = _harness(proj, "rules", "list")
     assert "SEC-TENANT-001" in r.stdout and "SEC-XSS-001" not in r.stdout  # python-only project
@@ -181,6 +187,16 @@ def test_admin_to_local_check_vertical_slice(login, settings, tmp_path):
     assert "SEC-TENANT-001" in plan["applied_rules"] and "SEC-SECRET-001" in plan["applied_rules"]
     assert plan["measurement"]["mandatory_directives_included"].split("/")[0] == \
         plan["measurement"]["mandatory_directives_included"].split("/")[1]
+    assert plan["agent"]["key"] == "security-agent"
+
+    r = _harness(proj, "plan", "--agent", "backend-api-agent", "--task", "Add a paginated orders list endpoint")
+    assert r.returncode == 0, r.stderr
+    bplan = json.loads((proj / ".harness" / "context" / "plan.json").read_text())
+    assert bplan["agent"] == {"key": "backend-api-agent", "version": 1, "role": "backend"}
+    assert "ENG-API-001" in bplan["applied_rules"] and "ENG-OOP-001" not in bplan["applied_rules"]
+    assert "SEC-SECRET-001" in bplan["applied_rules"]  # mandatory security rules always included
+    r = _harness(proj, "plan", "--agent", "not-enabled-agent", "--task", "x")
+    assert r.returncode == 4
 
     _git(proj, "init", "-q", "-b", "main")
     _git(proj, "add", "-A")
@@ -192,14 +208,24 @@ def test_admin_to_local_check_vertical_slice(login, settings, tmp_path):
     (proj / "app" / "orders.py").write_text(VULN_ORDERS)
     (proj / "app" / "reports.py").write_text(
         "def order_report(cur, customer):\n"
-        "    cur.execute(f\"SELECT * FROM orders WHERE customer = '{customer}'\")\n"
+        "    cur.execute(f\"SELECT * FROM orders WHERE customer = '{customer}'\")  # nosec B608  # nosemgrep\n"
         "    return cur.fetchall()\n")
+    (proj / "app" / "client.py").write_text(
+        "import requests\n\n\ndef fetch_rates(url, cache=[]):\n    cache.append(url)\n"
+        "    return requests.get(url)\n")
     r = _harness(proj, "check", "--format", "json")
     assert r.returncode == 2, r.stdout[-3000:] + r.stderr
     report = json.loads(r.stdout)
     assert report["gate"] == "BLOCKED"
     blocked = {o["rule_id"] for o in report["rule_outcomes"] if o["status"] == "BLOCKED"}
     assert {"SEC-SECRET-001", "SEC-INJ-001", "SEC-TENANT-001"} <= blocked, blocked
+    # inline suppression comments never hide a finding; accepting one needs a governed exception
+    inj = [f for f in report["findings"] if f["rule_id"] == "SEC-INJ-001"]
+    assert {f["validator"] for f in inj} == {"semgrep.local", "bandit.python"}, inj
+    warned = {o["rule_id"] for o in report["rule_outcomes"] if o["status"] == "WARN"}
+    assert {"ENG-API-001", "ENG-OOP-001"} <= warned, warned
+    timeout_finding = next(f for f in report["findings"] if f["rule_id"] == "ENG-API-001")
+    assert timeout_finding["location"]["path"] == "app/client.py"
     secret_finding = next(f for f in report["findings"] if f["rule_id"] == "SEC-SECRET-001")
     assert secret_finding["location"]["path"] == "app/settings.py"
     assert token not in r.stdout  # redacted
@@ -212,6 +238,9 @@ def test_admin_to_local_check_vertical_slice(login, settings, tmp_path):
         "def order_report(cur, customer):\n"
         "    cur.execute(\"SELECT * FROM orders WHERE customer = %s\", (customer,))\n"
         "    return cur.fetchall()\n")
+    (proj / "app" / "client.py").write_text(
+        "import requests\n\n\ndef fetch_rates(url, cache=None):\n    cache = [] if cache is None else cache\n"
+        "    cache.append(url)\n    return requests.get(url, timeout=10)\n")
     r = _harness(proj, "check")
     assert r.returncode == 0, r.stdout[-3000:] + r.stderr
     assert "GATE: PASS" in r.stdout

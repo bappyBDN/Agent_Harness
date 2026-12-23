@@ -1,0 +1,161 @@
+# Engineering rules. They are not mandatory and never block on their own: they warn or ask for review.
+# Rules with checks are verified by the harness; guidance rules are reported as UNVERIFIED, never PASS.
+- public_id: ENG-API-001
+  category: engineering.backend
+  name: Explicit timeouts on outbound calls
+  severity: medium
+  priority: 70
+  short_directive: Set an explicit connect and read timeout on every outbound HTTP call; never rely on a client's default of waiting forever.
+  rationale: A call without a timeout can exhaust workers and connections when a dependency stalls.
+  applies_when: {field: project.languages, operator: contains, value: python}
+  enforcement: {mode: warn}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-engineering, rule_ids: [uesh.python.http-no-timeout]}, required: true}
+    - {validator: bandit.python, config: {tests: [B113], min_severity: low}, required: true}
+  guides: [KB-BACKEND-API]
+  sources:
+    - {framework: Requests documentation, reference: Timeouts, url: "https://requests.readthedocs.io/en/latest/user/advanced/#timeouts"}
+    - {framework: OWASP API Security Top 10 2023, reference: API4:2023, url: "https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/", license: CC-BY-SA-4.0}
+  tags: [backend, reliability, http]
+- public_id: ENG-API-002
+  category: engineering.backend
+  name: Paginate and bound collection endpoints
+  severity: medium
+  priority: 60
+  short_directive: List endpoints return a bounded page with a server-enforced maximum size and a deterministic order; never return an unbounded collection.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: review}
+  guides: [KB-BACKEND-API]
+  sources:
+    - {framework: OWASP API Security Top 10 2023, reference: API4:2023, url: "https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/", license: CC-BY-SA-4.0}
+  tags: [api, pagination]
+- public_id: ENG-API-003
+  category: engineering.backend
+  name: Never swallow exceptions silently
+  severity: medium
+  priority: 65
+  short_directive: Catch only exceptions you can handle; otherwise log them with context and re-raise or translate them. Never discard an exception with pass or continue.
+  applies_when: {field: project.languages, operator: contains, value: python}
+  enforcement: {mode: warn}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-engineering, rule_ids: [uesh.python.swallowed-exception]}, required: true}
+    - {validator: bandit.python, config: {tests: [B110, B112], min_severity: low}, required: true}
+  guides: [KB-BACKEND-API]
+  sources:
+    - {framework: Python tutorial, reference: Errors and Exceptions, url: "https://docs.python.org/3/tutorial/errors.html"}
+  tags: [backend, errors]
+- public_id: ENG-API-004
+  category: engineering.backend
+  name: Typed request and response contracts
+  severity: medium
+  priority: 60
+  short_directive: Parse request bodies into declared, validated models that reject unknown fields, and declare response shapes; do not read raw JSON in handlers.
+  applies_when:
+    all:
+      - {field: project.exposes_api, operator: eq, value: true}
+      - {field: project.languages, operator: contains, value: python}
+  enforcement: {mode: warn}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-engineering, rule_ids: [uesh.python.untyped-request-body]}, required: true}
+  guides: [KB-BACKEND-API]
+  sources:
+    - {framework: FastAPI documentation, reference: Request Body, url: "https://fastapi.tiangolo.com/tutorial/body/"}
+  tags: [api, validation]
+- public_id: ENG-API-005
+  category: engineering.backend
+  name: Idempotent retryable mutations
+  severity: medium
+  priority: 55
+  short_directive: Mutations that clients may retry (create, charge, publish) accept an idempotency key and return the stored result on replay instead of acting twice.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: review}
+  guides: [KB-BACKEND-API]
+  sources:
+    - {framework: IETF HTTPAPI draft, reference: The Idempotency-Key HTTP Header Field, url: "https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/"}
+  tags: [api, idempotency]
+- public_id: ENG-API-006
+  category: engineering.backend
+  name: Bounded retries with backoff
+  severity: low
+  priority: 45
+  short_directive: Retry only safe operations on transient errors, with a small attempt limit, exponential backoff and jitter; never retry validation or authorisation failures.
+  enforcement: {mode: warn}
+  guides: [KB-BACKEND-API]
+  tags: [backend, reliability]
+- public_id: ENG-API-007
+  category: engineering.backend
+  name: One unit of work per request
+  severity: medium
+  priority: 55
+  short_directive: Each request commits all of its database changes once or none at all; no commits inside loops and no slow external calls inside an open transaction.
+  applies_when: {field: project.database, operator: exists}
+  enforcement: {mode: review}
+  guides: [KB-BACKEND-API]
+  tags: [backend, database, transactions]
+- public_id: ENG-OOP-001
+  category: engineering.oop
+  name: No mutable default arguments
+  severity: medium
+  priority: 60
+  short_directive: Never use a list, dict or set as a default argument value; default to None and create the object inside the function.
+  applies_when: {field: project.languages, operator: contains, value: python}
+  enforcement: {mode: warn}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-engineering, rule_ids: [uesh.python.mutable-default-argument]}, required: true}
+  guides: [KB-OOP-SOLID]
+  sources:
+    - {framework: Python FAQ, reference: "Why are default values shared between objects?", url: "https://docs.python.org/3/faq/programming.html#why-are-default-values-shared-between-objects"}
+  tags: [oop, python, correctness]
+- public_id: ENG-OOP-002
+  category: engineering.oop
+  name: Explicit imports
+  severity: low
+  priority: 40
+  short_directive: Import the names a module uses explicitly; do not use wildcard imports.
+  applies_when: {field: project.languages, operator: contains, value: python}
+  enforcement: {mode: warn}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-engineering, rule_ids: [uesh.python.wildcard-import]}, required: true}
+  guides: [KB-OOP-SOLID]
+  sources:
+    - {framework: PEP 8, reference: Imports, url: "https://peps.python.org/pep-0008/#imports"}
+  tags: [oop, python, dependencies]
+- public_id: ENG-OOP-003
+  category: engineering.oop
+  name: No hidden global state mutation
+  severity: low
+  priority: 45
+  short_directive: Do not mutate module-level state through global; pass state explicitly or keep it in an object with a clear owner.
+  applies_when: {field: project.languages, operator: contains, value: python}
+  enforcement: {mode: warn}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-engineering, rule_ids: [uesh.python.global-mutation]}, required: true}
+  guides: [KB-OOP-SOLID]
+  tags: [oop, state, testability]
+- public_id: ENG-OOP-004
+  category: engineering.oop
+  name: Single responsibility per class and module
+  severity: low
+  priority: 40
+  short_directive: Give each class and module one reason to change; split code that mixes unrelated responsibilities such as business rules and persistence.
+  enforcement: {mode: warn}
+  guides: [KB-OOP-SOLID]
+  tags: [oop, solid, srp]
+- public_id: ENG-OOP-005
+  category: engineering.oop
+  name: Inject dependencies at boundaries
+  severity: low
+  priority: 40
+  short_directive: Business logic receives its collaborators (repositories, clients, clocks) through its constructor or parameters instead of constructing them, so they can be substituted in tests.
+  enforcement: {mode: warn}
+  guides: [KB-OOP-SOLID]
+  tags: [oop, solid, dip, testability]
+- public_id: ENG-OOP-006
+  category: engineering.oop
+  name: Prefer composition over deep inheritance
+  severity: low
+  priority: 35
+  short_directive: Inherit only for a true substitutable is-a relationship; otherwise compose and delegate, and avoid hierarchies deeper than two levels.
+  enforcement: {mode: warn}
+  guides: [KB-OOP-SOLID]
+  tags: [oop, solid, lsp]

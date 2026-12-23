@@ -88,12 +88,13 @@ def generate_signing_key() -> None:
 
 
 @app.command()
-def seed(path: Path = typer.Option(Path("seed/security")), author_email: str = typer.Option(...)) -> None:
+def seed(path: list[Path] = typer.Option([Path("seed/security"), Path("seed/engineering")], help="seed folder(s)"),
+         author_email: str = typer.Option(...)) -> None:
     """Load curated seed content as DRAFTS authored by the given user. Reviews still required."""
-    from .seed import load_seed
+    from .seed import load_seeds
 
     with _db() as s:
-        summary = load_seed(s, path, author_email)
+        summary = load_seeds(s, path, author_email)
         s.commit()
     for k, v in summary.items():
         typer.echo(f"{k}: {v}")
@@ -113,6 +114,40 @@ def worker(interval: float = 2.0, once: bool = False) -> None:
         if once:
             return
         time.sleep(interval)
+
+
+@app.command()
+def bootstrap(seed_content: bool = typer.Option(False, "--seed/--no-seed", help="also load seed drafts authored by the owner")) \
+        -> None:
+    """Idempotent first-run setup for containers: migrate, create the signing key and the first owner if missing.
+
+    The owner is created only when no user exists and UESH_BOOTSTRAP_OWNER_EMAIL and UESH_BOOTSTRAP_PASSWORD are
+    set; the password is read from the environment and never printed. Safe to run on every start.
+    """
+    from .models import User
+
+    migrate()
+    if get_settings().signing_key_path.exists():
+        typer.echo("signing key present")
+    else:
+        generate_signing_key()
+    email = os.environ.get("UESH_BOOTSTRAP_OWNER_EMAIL", "").strip()
+    with _db() as s:
+        users = s.execute(select(func.count()).select_from(User)).scalar_one()
+    if users == 0:
+        if not email or not os.environ.get("UESH_BOOTSTRAP_PASSWORD"):
+            typer.echo("no users yet: set UESH_BOOTSTRAP_OWNER_EMAIL and UESH_BOOTSTRAP_PASSWORD, or run "
+                       "`uesh-admin create-owner` interactively", err=True)
+            return
+        create_owner(email=email, name="Owner")
+    else:
+        os.environ.pop("UESH_BOOTSTRAP_PASSWORD", None)
+        typer.echo(f"{users} user(s) exist; owner bootstrap skipped")
+    if seed_content:
+        with _db() as s:
+            owner = s.execute(select(User).order_by(User.created_at)).scalars().first()
+        if owner is not None:
+            seed(path=[Path("seed/security"), Path("seed/engineering")], author_email=owner.email)
 
 
 @app.command("verify-audit")

@@ -26,7 +26,7 @@ application. Interactive docs (`/api/docs`) are available outside production onl
 
 ## Endpoints and required permission
 
-Generated from the route table (76 operations). "signed in" means any valid session; "public" routes are the only
+Generated from the route table (77 operations). "signed in" means any valid session; "public" routes are the only
 ones reachable without a session, and `tests/api/test_auth_rbac.py` fails if any other route is.
 
 | Method | Path | Permission |
@@ -84,6 +84,7 @@ ones reachable without a session, and `tests/api/test_auth_rbac.py` fails if any
 | GET | `/agents/meta` | read |
 | GET | `/agents` | read |
 | GET | `/agents/{key}` | read |
+| GET | `/agents/{key}/coverage` | read |
 | POST | `/agents` | agents.write |
 | POST | `/agents/{key}/versions` | agents.write |
 | PATCH | `/agents/{key}/versions/{version_no}` | agents.write |

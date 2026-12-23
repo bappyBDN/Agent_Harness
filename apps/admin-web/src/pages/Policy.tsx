@@ -145,121 +145,261 @@ export function PackDetail() {
 
 // ---------------------------------------------------------------- agents
 
-export function AgentsPage() {
+const ROLE_LABEL: Record<string, string> = {
+  security: "Security", backend: "Backend and API", oop: "OOP and design", system_design: "System design",
+  database: "Database", frontend: "Frontend", ai_rag: "AI and retrieval",
+};
+const ROLE_HINT: Record<string, string> = {
+  security: "Reviews changes against mandatory security rules and reports the gate as the harness computed it.",
+  backend: "Builds and reviews services: typed contracts, timeouts, pagination, idempotency and transactions.",
+  oop: "Keeps object-oriented code easy to change and test, applying SOLID with judgement.",
+};
+const roleName = (r: string) => ROLE_LABEL[r] ?? r.replaceAll("_", " ");
+
+export function AgentsList() {
+  const nav = useNavigate();
   const { can } = useAuth();
-  const agents = useQuery({ queryKey: ["agents"], queryFn: () => get<any[]>("/agents") });
+  const q = useQuery({ queryKey: ["agents"], queryFn: () => get<any[]>("/agents") });
   const meta = useQuery({ queryKey: ["agents-meta"], queryFn: () => get("/agents/meta") });
-  const packs = useQuery({ queryKey: ["packs"], queryFn: () => get<any[]>("/packs") });
-  const cols = useQuery({ queryKey: ["collections"], queryFn: () => get<any[]>("/knowledge/collections") });
-  const [sel, setSel] = useState<number | null>(null);
-  const [draft, setDraft] = useState<any>(null);
-  const agent = agents.data?.find((a) => a.role === "security") ?? agents.data?.[0];
-  const inv = [["agents"]];
-  const ver = agent ? (sel ? agent.versions.find((x: any) => x.version === sel) : agent.versions[agent.versions.length - 1]) : null;
-  const save = useAction(() => patch(`/agents/${agent.key}/versions/${ver.version}`, { ...draft, revision: ver.revision }),
-    { done: "Agent draft saved", invalidate: inv, onSuccess: () => setDraft(null) });
-  const nv = useAction(() => post(`/agents/${agent.key}/versions`, { change_reason: "Revise agent profile" }),
-    { done: "New draft version created", invalidate: inv, onSuccess: () => setSel(null) });
-  if (agents.isLoading || meta.isLoading) return <Loading />;
-  if (!agent) return (
+  return (
     <>
-      <PageHead title="Security Agent" />
-      <Empty>No agent profile exists. Load the seed content with <code>uesh-admin seed</code>.</Empty>
+      <PageHead title="Agents"
+        intro="Each agent is a reviewed profile that runs inside your developers' own coding tool: its instructions, the rule packs it owns and what it may do. Agents read the published policy and can never change a gate result."
+        actions={can("agents.write") && <Link className="btn primary" to="/agents/new">New agent</Link>} />
+      <div className="panel" style={{ padding: 0 }}>
+        {q.isLoading ? <Loading /> : q.error ? <ErrorNote error={q.error} /> : q.data?.length === 0 ? (
+          <Empty action={can("agents.write") && <Link className="btn" to="/agents/new">Create an agent</Link>}>
+            No agents yet. Load the seed content with <code>uesh-admin seed</code> or create one.
+          </Empty>
+        ) : (
+          <table>
+            <thead><tr><th>Agent</th><th>Role</th><th>Packs</th><th>Stages</th><th>Latest</th><th>In releases</th></tr></thead>
+            <tbody>
+              {q.data?.map((a) => {
+                const latest = a.versions[a.versions.length - 1];
+                return (
+                  <tr key={a.id} className="link" onClick={() => nav(`/agents/${a.key}`)}>
+                    <td><Link to={`/agents/${a.key}`}>{a.name}</Link> <span className="muted mono small">{a.key}</span></td>
+                    <td>{roleName(a.role)}</td>
+                    <td>{latest?.pack_keys.length ?? 0}</td>
+                    <td className="small">{latest?.review_stages.join(", ")}</td>
+                    <td>v{latest?.version} <Stamp state={latest?.state} /></td>
+                    <td>{a.approved_version ? `v${a.approved_version}` : <span className="muted">not yet approved</span>}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+      {meta.data && (
+        <p className="small muted">Planned for later phases, not configurable yet: {meta.data.roles_planned.map(roleName).join(", ")}.</p>
+      )}
     </>
   );
+}
+
+const EMPTY_AGENT = {
+  key: "", name: "", role: "backend", instructions: "", pack_keys: [] as string[], collection_keys: [] as string[],
+  allowed_tools: ["read_files", "read_diff", "run_registered_checks", "write_report"],
+  review_stages: ["plan", "review", "verify"],
+  token_budget: { max_context_tokens: 6000, max_guide_excerpts: 4, excerpt_chars: 1200 },
+  model_policy: { mode: "native_agent", allowed_providers: [], max_cost_usd_per_run: 0 },
+};
+
+export function AgentNew() {
+  const nav = useNavigate();
+  const meta = useQuery({ queryKey: ["agents-meta"], queryFn: () => get("/agents/meta") });
+  const [form, setForm] = useState<any>(EMPTY_AGENT);
+  const create = useAction(() => post("/agents", { ...form, change_reason: "Initial profile" }),
+    { done: "Agent created as a draft", invalidate: [["agents"]], onSuccess: (a) => nav(`/agents/${a.key}`) });
+  if (meta.isLoading) return <Loading />;
+  return (
+    <>
+      <PageHead title="New agent" crumbs={<Link to="/agents">Agents</Link>}
+        intro="The agent starts as a draft. It reaches projects only after someone else approves it and it is included in a published release." />
+      <form onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
+        <div className="panel">
+          <div className="cols">
+            <Field label="Key" hint="Lowercase letters, digits and hyphens. Projects enable agents by key.">
+              <input type="text" value={form.key} required pattern="[a-z0-9][a-z0-9\-]{1,63}" placeholder="payments-backend-agent"
+                onChange={(e) => setForm({ ...form, key: e.target.value.toLowerCase() })} />
+            </Field>
+            <Field label="Name"><input type="text" value={form.name} required minLength={2} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+            <Field label="Role" hint={ROLE_HINT[form.role]}>
+              <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
+                {meta.data.roles_available.map((r: string) => <option key={r} value={r}>{roleName(r)}</option>)}
+              </select>
+            </Field>
+          </div>
+        </div>
+        <AgentEditor value={form} onChange={setForm} editable meta={meta.data} />
+        <div className="panel"><button className="btn primary" disabled={create.isPending}>Create draft agent</button></div>
+      </form>
+    </>
+  );
+}
+
+function AgentEditor({ value: cur, onChange, editable, meta }: { value: any; onChange: (v: any) => void; editable: boolean; meta: any }) {
+  const packs = useQuery({ queryKey: ["packs"], queryFn: () => get<any[]>("/packs") });
+  const cols = useQuery({ queryKey: ["collections"], queryFn: () => get<any[]>("/knowledge/collections") });
+  const set = (k: string, val: any) => onChange({ ...cur, [k]: val });
+  const toggle = (k: string, item: string) => set(k, cur[k].includes(item) ? cur[k].filter((x: string) => x !== item) : [...cur[k], item]);
+  const num = (k: string) => (e: React.ChangeEvent<HTMLInputElement>) => set("token_budget", { ...cur.token_budget, [k]: Number(e.target.value) });
+  return (
+    <>
+      <div className="panel">
+        <h2>Operating instructions</h2>
+        <textarea rows={14} value={cur.instructions} disabled={!editable} required minLength={20}
+          onChange={(e) => set("instructions", e.target.value)} aria-label="Instructions" />
+        <p className="small muted">Shown to the coding agent in every project that enables it. Mandatory security directives are added on top and cannot be removed here.</p>
+      </div>
+      <div className="panel">
+        <h2>Policy and knowledge</h2>
+        <div className="cols">
+          <div>
+            <h3 style={{ marginBottom: 6 }}>Rule packs it owns</h3>
+            {(packs.data ?? []).map((p) => (
+              <label key={p.key} className="check"><input type="checkbox" disabled={!editable} checked={cur.pack_keys.includes(p.key)} onChange={() => toggle("pack_keys", p.key)} /> {p.name}</label>
+            ))}
+          </div>
+          <div>
+            <h3 style={{ marginBottom: 6 }}>Knowledge collections</h3>
+            {(cols.data ?? []).map((c) => (
+              <label key={c.key} className="check"><input type="checkbox" disabled={!editable} checked={cur.collection_keys.includes(c.key)} onChange={() => toggle("collection_keys", c.key)} /> {c.name}</label>
+            ))}
+          </div>
+          <div>
+            <h3 style={{ marginBottom: 6 }}>Review stages</h3>
+            {["plan", "implement", "review", "verify"].map((s) => (
+              <label key={s} className="check"><input type="checkbox" disabled={!editable} checked={cur.review_stages.includes(s)} onChange={() => toggle("review_stages", s)} /> {s}</label>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="panel">
+        <h2>Permissions</h2>
+        <div className="cols">
+          <div>
+            <h3 style={{ marginBottom: 6 }}>Allowed tools</h3>
+            {meta.allowed_tools.map((t: string) => (
+              <label key={t} className="check"><input type="checkbox" disabled={!editable} checked={cur.allowed_tools.includes(t)} onChange={() => toggle("allowed_tools", t)} /> {t.replaceAll("_", " ")}</label>
+            ))}
+          </div>
+          <div>
+            <h3 style={{ marginBottom: 6 }}>Always prohibited</h3>
+            <ul className="small muted" style={{ margin: 0, paddingLeft: 18 }}>{meta.prohibited_actions.map((a: string) => <li key={a}>{a.replaceAll("_", " ")}</li>)}</ul>
+          </div>
+        </div>
+      </div>
+      <div className="panel">
+        <h2>Context budget and model use</h2>
+        <div className="cols">
+          <Field label="Context tokens (estimate)"><input type="number" min={500} disabled={!editable} value={cur.token_budget.max_context_tokens} onChange={num("max_context_tokens")} /></Field>
+          <Field label="Guide excerpts"><input type="number" min={0} disabled={!editable} value={cur.token_budget.max_guide_excerpts} onChange={num("max_guide_excerpts")} /></Field>
+          <Field label="Excerpt length (chars)"><input type="number" min={200} disabled={!editable} value={cur.token_budget.excerpt_chars} onChange={num("excerpt_chars")} /></Field>
+          <Field label="Model use" hint="Mandatory directives are always included, whatever the budget.">
+            <select disabled={!editable} value={cur.model_policy.mode} onChange={(e) => set("model_policy", { ...cur.model_policy, mode: e.target.value })}>
+              <option value="native_agent">Developer's own coding agent</option>
+              <option value="deterministic_only">Deterministic checks only</option>
+              <option value="local_only">Local model only</option>
+              <option value="remote_allowed">Remote model allowed</option>
+            </select>
+          </Field>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function AgentCoverage({ agentKey, version }: { agentKey: string; version: number }) {
+  const q = useQuery({ queryKey: ["agents", agentKey, "coverage", version],
+    queryFn: () => get(`/agents/${agentKey}/coverage?version=${version}`) });
+  if (q.isLoading) return <Loading />;
+  if (q.error) return <ErrorNote error={q.error} />;
+  const c = q.data;
+  const counts = c.rules.reduce((m: Record<string, number>, r: any) => ({ ...m, [r.mode]: (m[r.mode] ?? 0) + 1 }), {});
+  return (
+    <div className="panel" style={{ padding: 0 }}>
+      <div className="panel-head" style={{ padding: "14px 16px 0" }}>
+        <h2>Rules this agent owns</h2>
+        <span className="small muted">{c.rules.length} rules: {MODES.filter((m) => counts[m]).map((m) => `${counts[m]} ${m}`).join(", ") || "none"}</span>
+      </div>
+      {c.packs_without_approved_version.length > 0 && (
+        <p className="small" style={{ padding: "0 16px", color: "var(--caution)" }}>
+          Not counted until approved: {c.packs_without_approved_version.join(", ")}. A release only contains approved pack versions.
+        </p>
+      )}
+      {c.rules.length === 0 ? <Empty>No approved rules reach this agent yet. Choose rule packs and get them approved.</Empty> : (
+        <table>
+          <thead><tr><th>Rule</th><th>Severity</th><th>Enforcement</th><th>From pack</th></tr></thead>
+          <tbody>
+            {c.rules.map((r: any) => (
+              <tr key={r.rule_id}>
+                <td><Link to={`/rules/${r.rule_id}`} className="mono">{r.rule_id}</Link> <span className="small">{r.name}</span></td>
+                <td><Severity value={r.severity} /></td>
+                <td>{r.enforcement_override ?? r.mode}{r.enforcement_override && <span className="muted small"> (pack override)</span>}</td>
+                <td className="small">{r.packs.join(", ")}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+export function AgentDetail() {
+  const { key = "", v } = useParams();
+  const nav = useNavigate();
+  const { can } = useAuth();
+  const q = useQuery({ queryKey: ["agents", key], queryFn: () => get(`/agents/${key}`) });
+  const meta = useQuery({ queryKey: ["agents-meta"], queryFn: () => get("/agents/meta") });
+  const [draft, setDraft] = useState<any>(null);
+  const inv = [["agents"]];
+  const agent = q.data;
+  const ver = agent ? (v ? agent.versions.find((x: any) => x.version === Number(v)) : agent.versions[agent.versions.length - 1]) : null;
+  const save = useAction(() => patch(`/agents/${key}/versions/${ver.version}`, { ...draft, revision: ver.revision }),
+    { done: "Agent draft saved", invalidate: inv, onSuccess: () => setDraft(null) });
+  const nv = useAction(() => post(`/agents/${key}/versions`, { change_reason: "Revise agent profile" }),
+    { done: "New draft version created", invalidate: inv, onSuccess: (a) => { setDraft(null); nav(`/agents/${key}/v/${a.versions[a.versions.length - 1].version}`); } });
+  if (q.isLoading || meta.isLoading) return <Loading />;
+  if (q.error) return <ErrorNote error={q.error} />;
+  if (!ver) return <Empty>That version does not exist. <Link to={`/agents/${key}`}>Open the latest version</Link></Empty>;
   const editable = ver.state === "draft" && can("agents.write");
   const cur = draft ?? {
     instructions: ver.instructions, pack_keys: ver.pack_keys, collection_keys: ver.collection_keys,
     allowed_tools: ver.allowed_tools, review_stages: ver.review_stages, token_budget: ver.token_budget, model_policy: ver.model_policy,
   };
-  const set = (k: string, val: any) => setDraft({ ...cur, [k]: val });
-  const toggle = (k: string, item: string) => set(k, cur[k].includes(item) ? cur[k].filter((x: string) => x !== item) : [...cur[k], item]);
   const hasOpen = agent.versions.some((x: any) => x.state === "draft" || x.state === "in_review");
-  const m = meta.data;
   return (
     <>
-      <PageHead title={agent.name} intro={<>Version {ver.version} <Stamp state={ver.state} /> - the agent runs inside your developers' own coding tool. It reads the published policy and can never change a gate result.</>}
+      <PageHead title={agent.name} crumbs={<Link to="/agents">Agents</Link>}
+        intro={<>{roleName(agent.role)} agent <span className="mono small">{agent.key}</span>, version {ver.version} <Stamp state={ver.state} />. {ROLE_HINT[agent.role] ?? ""}</>}
         actions={can("agents.write") && !hasOpen && <button className="btn" onClick={() => nv.mutate()}>Create new version</button>} />
       <div className="grid-2">
         <div>
-          <div className="panel">
-            <h2>Operating instructions</h2>
-            <textarea rows={14} value={cur.instructions} disabled={!editable} onChange={(e) => set("instructions", e.target.value)} aria-label="Instructions" />
-          </div>
-          <div className="panel">
-            <h2>Policy and knowledge</h2>
-            <div className="cols">
-              <div>
-                <h3 style={{ marginBottom: 6 }}>Rule packs</h3>
-                {(packs.data ?? []).map((p) => (
-                  <label key={p.key} className="check"><input type="checkbox" disabled={!editable} checked={cur.pack_keys.includes(p.key)} onChange={() => toggle("pack_keys", p.key)} /> {p.name}</label>
-                ))}
-              </div>
-              <div>
-                <h3 style={{ marginBottom: 6 }}>Knowledge collections</h3>
-                {(cols.data ?? []).map((c) => (
-                  <label key={c.key} className="check"><input type="checkbox" disabled={!editable} checked={cur.collection_keys.includes(c.key)} onChange={() => toggle("collection_keys", c.key)} /> {c.name}</label>
-                ))}
-              </div>
-              <div>
-                <h3 style={{ marginBottom: 6 }}>Review stages</h3>
-                {["plan", "implement", "review", "verify"].map((s) => (
-                  <label key={s} className="check"><input type="checkbox" disabled={!editable} checked={cur.review_stages.includes(s)} onChange={() => toggle("review_stages", s)} /> {s}</label>
-                ))}
-              </div>
-            </div>
-          </div>
-          <div className="panel">
-            <h2>Permissions</h2>
-            <div className="cols">
-              <div>
-                <h3 style={{ marginBottom: 6 }}>Allowed tools</h3>
-                {m.allowed_tools.map((t: string) => (
-                  <label key={t} className="check"><input type="checkbox" disabled={!editable} checked={cur.allowed_tools.includes(t)} onChange={() => toggle("allowed_tools", t)} /> {t.replaceAll("_", " ")}</label>
-                ))}
-              </div>
-              <div>
-                <h3 style={{ marginBottom: 6 }}>Always prohibited</h3>
-                <ul className="small muted" style={{ margin: 0, paddingLeft: 18 }}>{m.prohibited_actions.map((a: string) => <li key={a}>{a.replaceAll("_", " ")}</li>)}</ul>
-              </div>
-            </div>
-          </div>
-          <div className="panel">
-            <h2>Context budget and model use</h2>
-            <div className="cols">
-              <Field label="Context tokens (estimate)"><input type="number" disabled={!editable} value={cur.token_budget.max_context_tokens}
-                onChange={(e) => set("token_budget", { ...cur.token_budget, max_context_tokens: Number(e.target.value) })} /></Field>
-              <Field label="Guide excerpts"><input type="number" disabled={!editable} value={cur.token_budget.max_guide_excerpts}
-                onChange={(e) => set("token_budget", { ...cur.token_budget, max_guide_excerpts: Number(e.target.value) })} /></Field>
-              <Field label="Excerpt length (chars)"><input type="number" disabled={!editable} value={cur.token_budget.excerpt_chars}
-                onChange={(e) => set("token_budget", { ...cur.token_budget, excerpt_chars: Number(e.target.value) })} /></Field>
-              <Field label="Model use" hint="Mandatory directives are always included, whatever the budget.">
-                <select disabled={!editable} value={cur.model_policy.mode} onChange={(e) => set("model_policy", { ...cur.model_policy, mode: e.target.value })}>
-                  <option value="native_agent">Developer's own coding agent</option>
-                  <option value="deterministic_only">Deterministic checks only</option>
-                  <option value="local_only">Local model only</option>
-                  <option value="remote_allowed">Remote model allowed</option>
-                </select>
-              </Field>
-            </div>
-          </div>
+          <AgentEditor value={cur} onChange={setDraft} editable={editable} meta={meta.data} />
           {editable && <div className="panel"><button className="btn primary" disabled={!draft || save.isPending} onClick={() => save.mutate()}>Save draft</button></div>}
+          <AgentCoverage agentKey={key} version={ver.version} />
         </div>
         <div>
-          <ReviewBar v={ver} base={`/agents/${agent.key}`} invalidate={inv} editPerm="agents.write" />
+          <ReviewBar v={ver} base={`/agents/${key}`} invalidate={inv} editPerm="agents.write" />
           <div className="panel">
             <h2>Versions</h2>
             <ul className="timeline">
               {[...agent.versions].reverse().map((x: any) => (
                 <li key={x.version} className={`${x.state} ${x.version === ver.version ? "current" : ""}`}>
-                  <button className="btn link" onClick={() => { setSel(x.version); setDraft(null); }}>Version {x.version}</button> <Stamp state={x.state} />
+                  <Link to={`/agents/${key}/v/${x.version}`} onClick={() => setDraft(null)}>Version {x.version}</Link> <Stamp state={x.state} />
                 </li>
               ))}
             </ul>
           </div>
           <div className="panel small">
-            <h2>Other specialist agents</h2>
-            <p className="muted">Planned for later phases and not configurable yet: {m.roles_planned.map((r: string) => r.replace("_", " ")).join(", ")}.</p>
+            <h2>Enable it in a project</h2>
+            <p className="muted">After a release that contains this agent is published, list it in <code>harness.yaml</code>:</p>
+            <pre className="mono small">{`policy:\n  agents: [security-agent, ${agent.key === "security-agent" ? "backend-api-agent" : agent.key}]`}</pre>
+            <p className="muted">Then run <code>harness sync</code>, <code>harness adapters install</code> and <code>harness plan --agent {agent.key} --task "..."</code>.</p>
           </div>
         </div>
       </div>

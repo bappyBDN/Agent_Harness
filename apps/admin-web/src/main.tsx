@@ -11,7 +11,7 @@ import { ApiError, errorText, get } from "./api";
 import { AuthProvider, useAuth } from "./auth";
 import { Loading, Toaster } from "./ui";
 import { DocDetail, DocNew, Imports, KnowledgeList } from "./pages/Knowledge";
-import { AgentsPage, PackDetail, PacksList, ValidatorsPage } from "./pages/Policy";
+import { AgentDetail, AgentNew, AgentsList, PackDetail, PacksList, ValidatorsPage } from "./pages/Policy";
 import { RuleDetail, RuleNew, RulesList } from "./pages/Rules";
 import { AuditPage, ExceptionsPage, Overview, ReleaseDetail, ReleasesList, UsersPage } from "./pages/Governance";
 
@@ -77,7 +77,7 @@ function Shell() {
       { to: "/rules", label: "Rules" },
       { to: "/knowledge", label: "Knowledge" },
       { to: "/packs", label: "Rule packs" },
-      { to: "/agent", label: "Security Agent" },
+      { to: "/agents", label: "Agents" },
       { to: "/validators", label: "Validators" },
     ] },
     { group: "Governance", items: [
@@ -115,7 +115,11 @@ function Shell() {
             <Route path="/packs" element={<PacksList />} />
             <Route path="/packs/:key" element={<PackDetail />} />
             <Route path="/packs/:key/v/:v" element={<PackDetail />} />
-            <Route path="/agent" element={<AgentsPage />} />
+            <Route path="/agents" element={<AgentsList />} />
+            <Route path="/agents/new" element={<AgentNew />} />
+            <Route path="/agents/:key" element={<AgentDetail />} />
+            <Route path="/agents/:key/v/:v" element={<AgentDetail />} />
+            <Route path="/agent" element={<Navigate to="/agents" replace />} />
             <Route path="/validators" element={<ValidatorsPage />} />
             <Route path="/releases" element={<ReleasesList />} />
             <Route path="/releases/:id" element={<ReleaseDetail />} />
