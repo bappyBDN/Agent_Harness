@@ -68,14 +68,18 @@ def review(db: Session, actor: Actor, settings: Settings, version, entity_type: 
     if decision == "rejected" and not note.strip():
         raise ApiError(422, "VALIDATION_FAILED", "A rejection needs a reason")
     version.state = decision
-    version.reviewed_by = actor.id
-    version.reviewed_at = utcnow()
-    version.review_note = note
     version.revision += 1
-    db.add(Approval(entity_type=entity_type, entity_version_id=version.id, content_hash=version.content_hash,
-                    decision=decision, reviewer_id=actor.id, note=note))
+    record_decision(db, version, decision, actor.id, version.content_hash, note)
     log(db, actor, f"{entity_type}.{decision}", entity_type, entity_label,
         {"version": version.version_no, "content_hash": version.content_hash, "note": note})
+
+
+def record_decision(db: Session, target, decision: str, reviewer_id, content_hash: str, note: str) -> None:
+    """The single place a review decision is stored: one append-only row in `approvals`."""
+    db.add(Approval.for_target(target, content_hash=content_hash, decision=decision, reviewer_id=reviewer_id,
+                               note=note, decided_at=utcnow()))
+    db.flush()
+    db.expire(target, ["approvals"])  # the next read sees the new decision
 
 
 def latest_approved(versions):

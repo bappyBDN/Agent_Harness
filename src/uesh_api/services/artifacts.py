@@ -93,3 +93,13 @@ def exception_artifact(e: PolicyException, approver_label: str) -> dict:
         "project_key": e.project_key, "path_globs": e.path_globs or [], "reason": e.reason,
         "expires_at": e.expires_at.isoformat(), "approved_by": approver_label,
     }
+
+
+def exception_hash(e: PolicyException) -> str:
+    """The hash an exception decision is bound to: exactly what was requested, so a review covers that request."""
+    import hashlib
+    import json
+
+    body = {"rule_version_id": str(e.rule_version_id), "project_key": e.project_key, "path_globs": e.path_globs or [],
+            "reason": e.reason, "expires_at": e.expires_at.isoformat()}
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()

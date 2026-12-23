@@ -41,15 +41,16 @@ The `uesh-var` volume holds the release signing private key (`keys/release_signi
 
 ### First steps in the panel
 
-The seed content arrives as **drafts authored by the owner**. Self-approval is disabled, so someone else must review it:
+The seed content arrives as **drafts authored by a disabled system account** ("UESH curated content (system)").
+Nobody can sign in as it, so the owner, or any security reviewer, can approve the drafts without breaking the
+no-self-approval rule:
 
-1. As the owner, open **Users** and create at least a `security_reviewer` and a `release_manager`.
-2. As the owner, submit the seeded rules, guides, packs and the three agents for review.
-3. As the reviewer, approve them.
-4. As the release manager, create a release candidate.
-5. The reviewer approves the candidate.
-6. The release manager publishes it, and the worker signs it.
-7. Get the public key to pin in projects:
+1. As the owner, submit the seeded rules, guides, packs and agents for review, then approve them. The owner holds
+   every permission. For separation of duties, create a `security_reviewer` under **Users** and let them approve.
+2. Create a `release_manager` under **Users**. The release manager creates a release candidate.
+3. The owner or a reviewer approves the candidate. Its creator cannot.
+4. The release manager publishes it, and the worker signs it.
+5. Get the public key to pin in projects:
 
    ```sh
    docker compose exec api uesh-admin public-key

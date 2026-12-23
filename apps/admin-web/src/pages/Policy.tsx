@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { get, patch, post, type Paged } from "../api";
 import { useAuth } from "../auth";
-import { ReviewBar, useAction, VersionTimeline } from "../lifecycle";
+import { ApprovalHistory, ReviewBar, useAction, VersionTimeline } from "../lifecycle";
 import { Empty, ErrorNote, Field, Loading, PageHead, Severity, Stamp } from "../ui";
 
 const LAYERS = ["baseline", "risk", "domain", "profile", "stack", "project"];
@@ -134,7 +134,8 @@ export function PackDetail() {
           )}
         </div>
         <div>
-          <ReviewBar v={ver} base={`/packs/${key}`} invalidate={inv} editPerm="packs.write" />
+          <ReviewBar v={ver} base={`/packs/${key}`} invalidate={inv} author={ver.authored_by} editPerm="packs.write" />
+          <ApprovalHistory rows={ver.approvals} />
           <div className="panel"><h2>Versions</h2>
             <VersionTimeline versions={p.versions} current={ver.version} hrefFor={(n) => `/packs/${key}/v/${n}`} /></div>
         </div>
@@ -385,7 +386,8 @@ export function AgentDetail() {
           <AgentCoverage agentKey={key} version={ver.version} />
         </div>
         <div>
-          <ReviewBar v={ver} base={`/agents/${key}`} invalidate={inv} editPerm="agents.write" />
+          <ReviewBar v={ver} base={`/agents/${key}`} invalidate={inv} author={ver.authored_by} editPerm="agents.write" />
+          <ApprovalHistory rows={ver.approvals} />
           <div className="panel">
             <h2>Versions</h2>
             <ul className="timeline">

@@ -14,10 +14,10 @@ from ..config import Settings, get_settings
 from ..db import get_db
 from ..deps import Actor, log, require
 from ..errors import ApiError, conflict, invalid, not_found
-from ..models import Approval, KnowledgeDocumentVersion, Rule, RuleCategory, RuleKnowledgeLink, RuleVersion, User
+from ..models import KnowledgeDocumentVersion, Rule, RuleCategory, RuleKnowledgeLink, RuleVersion, User
 from ..services import lifecycle
 from ..services.artifacts import rule_artifact, rule_hash
-from .common import In, Page, created, parse_uuid, pydantic_errors, user_label, version_or_404
+from .common import In, Page, approval_history, created, parse_uuid, pydantic_errors, user_label, version_or_404
 
 router = APIRouter()
 
@@ -126,10 +126,8 @@ def version_summary(v: RuleVersion) -> dict[str, Any]:
 
 
 def version_detail(db: Session, v: RuleVersion) -> dict[str, Any]:
-    approvals = db.execute(select(Approval).where(Approval.entity_version_id == v.id)
-                           .order_by(Approval.decided_at)).scalars().all()
     users = {u.id: u for u in db.execute(select(User).where(User.id.in_(
-        {v.authored_by, v.reviewed_by, *(a.reviewer_id for a in approvals)} - {None}))).scalars()}
+        {v.authored_by, v.reviewed_by} - {None}))).scalars()}
     try:
         artifact = rule_artifact(v).model_dump(mode="json")
         artifact_errors: list[str] = []
@@ -146,9 +144,7 @@ def version_detail(db: Session, v: RuleVersion) -> dict[str, Any]:
                              "version": link.document_version.version_no, "title": link.document_version.title,
                              "state": link.document_version.state, "link_type": link.link_type}
                             for link in v.knowledge_links],
-        "approvals": [{"decision": a.decision, "content_hash": a.content_hash, "note": a.note,
-                       "decided_at": a.decided_at, "reviewer": user_label(users.get(a.reviewer_id))}
-                      for a in approvals],
+        "approvals": approval_history(v),
         "artifact": artifact, "artifact_errors": artifact_errors,
         "current_hash": rule_hash(v) if artifact else None,
     }

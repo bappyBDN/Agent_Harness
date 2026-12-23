@@ -71,3 +71,14 @@ API_PREFIX = "/api/v1"
 def created(response: Response, path: str) -> None:
     """REST: a 201 response names the new resource's URL in Location (RFC 9110 section 10.2.2)."""
     response.headers["Location"] = API_PREFIX + path
+
+
+def approval_history(target) -> list[dict[str, Any]]:
+    """Every review decision on a target, oldest first, in one shape for all entity types."""
+    from sqlalchemy.orm import object_session
+
+    from ..models import User
+
+    s = object_session(target)
+    return [{"decision": a.decision, "content_hash": a.content_hash, "note": a.note, "decided_at": a.decided_at,
+             "reviewer": user_label(s.get(User, a.reviewer_id) if s else None)} for a in target.approvals]

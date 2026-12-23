@@ -1,6 +1,6 @@
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Navigate, NavLink, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import "@fontsource/ibm-plex-sans/400.css";
 import "@fontsource/ibm-plex-sans/500.css";
@@ -9,7 +9,7 @@ import "@fontsource/ibm-plex-mono/400.css";
 import "./styles.css";
 import { ApiError, errorText, get } from "./api";
 import { AuthProvider, useAuth } from "./auth";
-import { Loading, Toaster } from "./ui";
+import { Loading, PageErrorBoundary, Toaster } from "./ui";
 import { DocDetail, DocNew, Imports, KnowledgeList } from "./pages/Knowledge";
 import { AgentDetail, AgentNew, AgentsList, PackDetail, PacksList, ValidatorsPage } from "./pages/Policy";
 import { RuleDetail, RuleNew, RulesList } from "./pages/Rules";
@@ -71,6 +71,7 @@ function Rail() {
 
 function Shell() {
   const { can } = useAuth();
+  const location = useLocation();
   const nav = [
     { group: "Policy", items: [
       { to: "/", label: "Overview", end: true },
@@ -101,6 +102,7 @@ function Shell() {
       <div className="main">
         <Rail />
         <main className="content">
+          <PageErrorBoundary key={location.pathname}>
           <Routes>
             <Route path="/" element={<Overview />} />
             <Route path="/rules" element={<RulesList />} />
@@ -128,6 +130,7 @@ function Shell() {
             <Route path="/users" element={<UsersPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          </PageErrorBoundary>
         </main>
       </div>
     </div>

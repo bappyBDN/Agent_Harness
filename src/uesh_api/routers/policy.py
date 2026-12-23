@@ -7,7 +7,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from uesh_core.schema import (ALLOWED_AGENT_TOOLS, AVAILABLE_AGENT_ROLES, PLANNED_AGENT_ROLES, PROHIBITED_AGENT_ACTIONS,
                               AgentArtifact)
@@ -17,10 +17,11 @@ from ..config import Settings, get_settings
 from ..db import get_db
 from ..deps import Actor, log, require
 from ..errors import conflict, invalid, not_found
-from ..models import Agent, AgentVersion, KnowledgeCollection, Rule, RulePack, RulePackItem, RulePackVersion, RuleVersion
+from ..models import (Agent, AgentVersion, KnowledgeCollection, Rule, RulePack, RulePackItem, RulePackVersion,
+                      RuleVersion, User)
 from ..services import lifecycle
 from ..services.artifacts import agent_artifact, agent_hash, pack_hash
-from .common import In, created, pydantic_errors, user_label, version_or_404
+from .common import In, approval_history, created, pydantic_errors, user_label, version_or_404
 
 router = APIRouter()
 
@@ -93,8 +94,16 @@ def _resolve_items(db: Session, items: list[PackItemIn]) -> list[RulePackItem]:
     return out
 
 
+def _people(v) -> dict[str, Any]:
+    """Author and reviewer of a version, in the same {id, display_name} shape every other endpoint uses."""
+    s = object_session(v)
+    return {"authored_by": user_label(s.get(User, v.authored_by) if s else None),
+            "reviewed_by": user_label(s.get(User, v.reviewed_by) if s and v.reviewed_by else None),
+            "approvals": approval_history(v)}
+
+
 def pack_version_out(v: RulePackVersion) -> dict[str, Any]:
-    return {"id": str(v.id), "version": v.version_no, "state": v.state, "revision": v.revision,
+    return {"id": str(v.id), "version": v.version_no, "state": v.state, "revision": v.revision, **_people(v),
             "content_hash": v.content_hash, "change_reason": v.change_reason, "review_note": v.review_note,
             "current_hash": pack_hash(v), "updated_at": v.updated_at,
             "items": [{"rule_id": i.rule_version.rule.public_id, "version": i.rule_version.version_no,
@@ -264,7 +273,7 @@ def _agent(db: Session, key: str) -> Agent:
 
 
 def agent_version_out(v: AgentVersion) -> dict[str, Any]:
-    return {"id": str(v.id), "version": v.version_no, "state": v.state, "revision": v.revision,
+    return {"id": str(v.id), "version": v.version_no, "state": v.state, "revision": v.revision, **_people(v),
             "content_hash": v.content_hash, "current_hash": agent_hash(v), "change_reason": v.change_reason,
             "review_note": v.review_note, "updated_at": v.updated_at, **{f: getattr(v, f) for f in AGENT_FIELDS},
             "artifact": agent_artifact(v).model_dump(mode="json")}

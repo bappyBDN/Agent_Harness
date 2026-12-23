@@ -3,8 +3,8 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { useQuery } from "@tanstack/react-query";
 import { api, get, patch, post, qs, type Paged } from "../api";
 import { useAuth } from "../auth";
-import { ReviewBar, useAction, VersionTimeline } from "../lifecycle";
-import { Empty, ErrorNote, Field, Hash, Loading, Markdown, PageHead, Pager, Stamp, TagInput, When } from "../ui";
+import { ApprovalHistory, ReviewBar, useAction, VersionTimeline } from "../lifecycle";
+import { Empty, ErrorNote, Field, Hash, Loading, Markdown, PageHead, Pager, Person, Stamp, TagInput, When } from "../ui";
 
 const FLAG_TEXT: Record<string, string> = {
   hidden_unicode: "Hidden or bidirectional Unicode characters",
@@ -217,9 +217,9 @@ export function DocDetail() {
             <div>{d.chunk_count} indexed passages, text hash <Hash value={d.text_hash} /></div>
             <div>Linked from: {d.linked_rules.length === 0 ? <span className="muted">no rules</span> :
               d.linked_rules.map((r: any) => <span key={`${r.rule_id}${r.version}`}><Link to={`/rules/${r.rule_id}/v/${r.version}`}>{r.rule_id}@{r.version}</Link> </span>)}</div>
-            <div>Authored by {d.authored_by ?? "unknown"}</div>
-            {d.reviewed_by && <div>Reviewed by {d.reviewed_by}</div>}
+            <div>Authored by <Person value={d.authored_by} /></div>
           </div>
+          <ApprovalHistory rows={d.approvals} />
         </div>
       </div>
     </>

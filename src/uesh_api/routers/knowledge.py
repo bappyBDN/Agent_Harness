@@ -28,7 +28,7 @@ from ..models import (
 from ..services import knowledge as kb
 from ..services import lifecycle
 from ..services.artifacts import document_hash
-from .common import In, Page, created, parse_uuid, user_label, version_or_404
+from .common import In, Page, approval_history, created, parse_uuid, user_label, version_or_404
 
 router = APIRouter()
 
@@ -130,6 +130,7 @@ def doc_version_detail(db: Session, v: KnowledgeDocumentVersion) -> dict[str, An
             "document_id": v.document.public_id, "collection": v.document.collection.key,
             "change_reason": v.change_reason, "review_note": v.review_note, "text_hash": v.text_hash,
             "authored_by": user_label(users.get(v.authored_by)), "reviewed_by": user_label(users.get(v.reviewed_by)),
+            "approvals": approval_history(v),
             "chunk_count": len(v.chunks), "current_hash": document_hash(v),
             "linked_rules": [{"rule_id": r.rule.public_id, "version": r.version_no, "state": r.state}
                              for r in linked]}

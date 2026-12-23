@@ -1,7 +1,19 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { errorText } from "./api";
+
+/** A person as the API returns them: `{id, display_name}`, or null when unknown. Never a plain string. */
+export type UserRef = { id: string; display_name: string } | null | undefined;
+
+export function Person({ value, fallback = "unknown" }: { value: UserRef; fallback?: string }) {
+  return <>{value?.display_name ?? fallback}</>;
+}
+
+/** True when the referenced user is the signed-in user (compares ids, never names). */
+export function isSameUser(ref: UserRef, meId: string | undefined): boolean {
+  return !!ref && !!meId && ref.id === meId;
+}
 
 const STATE_LABEL: Record<string, string> = {
   in_review: "In review",
@@ -160,4 +172,32 @@ export function TagInput({ value, onChange, placeholder, disabled }: {
       onChange={(e) => setText(e.target.value)}
       onBlur={() => onChange(text.split(",").map((s) => s.trim()).filter(Boolean))} />
   );
+}
+
+/** Catches render errors in a page so one broken screen shows a message instead of a blank window. */
+export class PageErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("page render failed", error, info.componentStack);
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="panel" role="alert">
+        <h2>This page could not be displayed</h2>
+        <p className="small">Something on this page failed to render. Your data was not changed. The error was:</p>
+        <pre className="mono small" style={{ whiteSpace: "pre-wrap" }}>{this.state.error.message}</pre>
+        <p className="small">
+          <button className="btn" onClick={() => this.setState({ error: null })}>Try again</button>{" "}
+          <a className="btn link" href="/">Go to the overview</a>
+        </p>
+      </div>
+    );
+  }
 }

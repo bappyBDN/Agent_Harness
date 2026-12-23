@@ -4,8 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import { get, patch, post, qs, type Paged } from "../api";
 import { useAuth } from "../auth";
 import { ConditionBuilder, ConditionPreview } from "../condition";
-import { ReviewBar, useAction, VersionTimeline } from "../lifecycle";
-import { Empty, ErrorNote, Field, Hash, Loading, Markdown, PageHead, Pager, Severity, Stamp, TagInput, When } from "../ui";
+import { ApprovalHistory, ReviewBar, useAction, VersionTimeline } from "../lifecycle";
+import { Empty, ErrorNote, Field, Loading, Markdown, PageHead, Pager, Person, Severity, Stamp, TagInput, When } from "../ui";
 
 const SEVERITIES = ["critical", "high", "medium", "low"];
 const STATES = ["draft", "in_review", "approved", "rejected"];
@@ -423,13 +423,10 @@ export function RuleDetail() {
           )}
           <div className="panel small stack">
             <h2>History</h2>
-            <div>Authored by {d.authored_by ?? "unknown"} <When value={d.created_at} /></div>
-            {d.reviewed_by && <div>Reviewed by {d.reviewed_by} <When value={d.reviewed_at} /></div>}
+            <div>Authored by <Person value={d.authored_by} /> <When value={d.created_at} /></div>
             <div>Change reason: {d.change_reason || "-"}</div>
-            {d.approvals.map((a: any, i: number) => (
-              <div key={i}><Stamp state={a.decision} /> {a.reviewer} on <Hash value={a.content_hash} /> {a.note}</div>
-            ))}
           </div>
+          <ApprovalHistory rows={d.approvals} />
         </div>
       </div>
     </>

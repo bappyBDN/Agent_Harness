@@ -87,3 +87,64 @@ def load_seeds(db: Session, roots: list[Path], author_email: str) -> dict[str, i
         for k, v in load_seed(db, root, author_email).items():
             total[k] = total.get(k, 0) + v
     return total
+
+
+SEED_AUTHOR_EMAIL = "curated-content@uesh.system"
+
+
+def ensure_seed_author(db: Session) -> str:
+    """The account that authors curated seed drafts, so any real reviewer (including the owner) can approve them.
+
+    It is created disabled with a random, never-stored password, so nobody can sign in as it. Its only role is
+    rule_author; it can never review or publish. Returns its email.
+    """
+    import secrets
+
+    from . import audit
+    from .models import UserRole
+    from .security import hash_password
+
+    user = db.execute(select(User).where(User.email == SEED_AUTHOR_EMAIL)).scalar_one_or_none()
+    if user is None:
+        user = User(email=SEED_AUTHOR_EMAIL, display_name="UESH curated content (system)", status="disabled",
+                    password_hash=hash_password(secrets.token_urlsafe(32)), roles=[UserRole(role_key="rule_author")])
+        db.add(user)
+        db.flush()
+        audit.record(db, action="user.seed_author_created", entity_type="user", entity_id=str(user.id),
+                     details={"email": user.email, "status": "disabled"})
+    return user.email
+
+
+def reassign_seed_drafts(db: Session) -> dict[str, int]:
+    """Hand seed drafts that a person never touched to the system account, so a real reviewer can approve them.
+
+    For instances bootstrapped before seed content had its own author. A version moves only when all hold:
+    the seed loader created it (audit request id "seed"), nobody has edited it since, it has no review decision,
+    and it is still a draft or in review. Anything a person wrote or changed keeps its author. Audited.
+    """
+    from . import audit
+    from .models import AgentVersion, AuditLog, KnowledgeDocumentVersion, RulePackVersion, RuleVersion
+
+    author_email = ensure_seed_author(db)
+    system = db.execute(select(User).where(User.email == author_email)).scalar_one()
+    kinds = (("rule", RuleVersion, lambda v: v.rule.public_id), ("document", KnowledgeDocumentVersion,
+             lambda v: v.document.public_id), ("pack", RulePackVersion, lambda v: v.pack.key),
+             ("agent", AgentVersion, lambda v: v.agent.key))
+    moved: dict[str, int] = {}
+    for entity_type, model, label in kinds:
+        seeded = set(db.execute(select(AuditLog.entity_id).where(
+            AuditLog.request_id == "seed", AuditLog.action == f"{entity_type}.created")).scalars())
+        edited = set(db.execute(select(AuditLog.entity_id).where(
+            AuditLog.entity_type == entity_type, AuditLog.action.in_(
+                (f"{entity_type}.updated", f"{entity_type}.version_created", f"{entity_type}.version_edited",
+                 f"{entity_type}.draft_saved")))).scalars())
+        count = 0
+        for v in db.execute(select(model).where(model.state.in_(("draft", "in_review")),
+                                                model.authored_by != system.id)).scalars():
+            if v.version_no == 1 and label(v) in seeded - edited and not v.approvals:
+                v.authored_by = system.id
+                count += 1
+        moved[entity_type] = count
+    db.flush()
+    audit.record(db, action="seed.drafts_reassigned", entity_type="user", entity_id=str(system.id), details=moved)
+    return moved

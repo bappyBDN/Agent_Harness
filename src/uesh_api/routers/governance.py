@@ -31,8 +31,10 @@ from ..models import (
     RuleVersion,
     User,
 )
+from ..services import lifecycle
 from ..services import releases as rel
-from .common import In, Page, created, parse_uuid, user_label
+from ..services.artifacts import exception_hash
+from .common import In, Page, approval_history, created, parse_uuid, user_label
 
 router = APIRouter()
 
@@ -57,6 +59,7 @@ def release_out(db: Session, r: Release, full: bool = False) -> dict[str, Any]:
         "git_tag": r.git_tag, "created_at": r.created_at, "published_at": r.published_at,
         "reviewed_at": r.reviewed_at, "review_note": r.review_note, "last_error": r.last_error,
         "created_by": user_label(users.get(r.created_by)), "reviewed_by": user_label(users.get(r.reviewed_by)),
+        "approvals": approval_history(r),
         "parent_release_key": snap.get("parent_release_key"),
         "rollback_of": str(r.rollback_of_id) if r.rollback_of_id else None,
         "counts": {k: len(snap.get(k, [])) for k in ("rules", "packs", "agents", "guides", "exceptions")},
@@ -138,7 +141,8 @@ def review_release(release_id: str, body: ReleaseReviewIn, actor: Actor = Depend
         raise ApiError(403, "SELF_APPROVAL_FORBIDDEN", "The candidate creator cannot approve it")
     if body.decision == "rejected" and not body.note.strip():
         raise invalid("A rejection needs a reason")
-    r.state, r.reviewed_by, r.reviewed_at, r.review_note = body.decision, actor.id, utcnow(), body.note
+    r.state = body.decision
+    lifecycle.record_decision(db, r, body.decision, actor.id, r.snapshot_hash, body.note)
     log(db, actor, f"release.{body.decision}", "release", r.release_key, {"snapshot_hash": r.snapshot_hash})
     db.commit()
     return release_out(db, r, full=True)
@@ -247,7 +251,8 @@ def exception_out(db: Session, e: PolicyException) -> dict[str, Any]:
             "effective": effective, "expired": e.expires_at <= now, "expires_at": e.expires_at,
             "created_at": e.created_at, "reviewed_at": e.reviewed_at, "review_note": e.review_note,
             "revoked_at": e.revoked_at, "requested_by": user_label(users.get(e.requested_by)),
-            "reviewed_by": user_label(users.get(e.reviewed_by)), "revoked_by": user_label(users.get(e.revoked_by))}
+            "reviewed_by": user_label(users.get(e.reviewed_by)), "revoked_by": user_label(users.get(e.revoked_by)),
+            "approvals": approval_history(e)}
 
 
 @router.get("/exceptions")
@@ -302,7 +307,8 @@ def review_exception(exc_id: str, body: ExceptionReviewIn, actor: Actor = Depend
         raise ApiError(403, "SELF_APPROVAL_FORBIDDEN", "You cannot review your own exception request")
     if e.expires_at <= utcnow():
         raise conflict("EXPIRED", "This request has already expired")
-    e.state, e.reviewed_by, e.reviewed_at, e.review_note = body.decision, actor.id, utcnow(), body.note
+    e.state = body.decision
+    lifecycle.record_decision(db, e, body.decision, actor.id, exception_hash(e), body.note)
     log(db, actor, f"exception.{body.decision}", "exception", e.public_id, {"note": body.note})
     db.commit()
     return exception_out(db, e)
@@ -331,7 +337,8 @@ def audit_logs(page: Page = Depends(), action: str | None = Query(None, max_leng
                db: Session = Depends(get_db)):
     stmt = select(AuditLog).order_by(AuditLog.id.desc())
     if action:
-        stmt = stmt.where(AuditLog.action.like(f"{re.sub(r'[%_]', '', action)}%"))
+        prefix = re.sub(r"([\\%_])", r"\\\1", action)  # match the text literally, then any suffix
+        stmt = stmt.where(AuditLog.action.like(f"{prefix}%", escape="\\"))
     if entity_type:
         stmt = stmt.where(AuditLog.entity_type == entity_type)
     if outcome:

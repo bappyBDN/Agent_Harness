@@ -84,7 +84,45 @@ class LoginAttempt(Base):
 # ----------------------------------------------------------------------------- versioning mixin
 
 
-class ReviewedVersionMixin:
+APPROVAL_TARGETS = ("rule_version_id", "document_version_id", "pack_version_id", "agent_version_id", "release_id",
+                    "exception_id")
+
+
+class HasApprovals:
+    """Review decisions live only in `approvals` (one row per decision); nothing is copied onto the reviewed row.
+
+    The latest decision supplies `reviewed_by`, `reviewed_at` and `review_note`, so readers keep one vocabulary
+    while the data stays normalized. Subclasses name their typed foreign key in `__approval_fk__`.
+    """
+
+    __approval_fk__: str
+
+    @declared_attr
+    def approvals(cls) -> Mapped[list["Approval"]]:
+        return relationship("Approval", primaryjoin=f"{cls.__name__}.id == foreign(Approval.{cls.__approval_fk__})",
+                            order_by="Approval.decided_at", lazy="selectin", viewonly=True)
+
+    @property
+    def latest_decision(self) -> "Approval | None":
+        return self.approvals[-1] if self.approvals else None
+
+    @property
+    def reviewed_by(self) -> uuid.UUID | None:
+        d = self.latest_decision
+        return d.reviewer_id if d else None
+
+    @property
+    def reviewed_at(self) -> datetime | None:
+        d = self.latest_decision
+        return d.decided_at if d else None
+
+    @property
+    def review_note(self) -> str:
+        d = self.latest_decision
+        return d.note if d else ""
+
+
+class ReviewedVersionMixin(HasApprovals):
     """Shared lifecycle columns for every immutable-once-approved version table."""
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
@@ -94,8 +132,6 @@ class ReviewedVersionMixin:
     change_reason: Mapped[str] = mapped_column(Text, default="")
     content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     submitted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
-    reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
-    review_note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
@@ -110,24 +146,43 @@ class ReviewedVersionMixin:
     def authored_by(cls) -> Mapped[uuid.UUID]:
         return mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
 
-    @declared_attr
-    def reviewed_by(cls) -> Mapped[uuid.UUID | None]:
-        return mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
 
 
 class Approval(Base):
-    """Append-only history of review decisions bound to an exact content hash."""
+    """Append-only history of every review decision, bound to the exact content hash that was reviewed.
+
+    One table for all reviewable things. Typed foreign keys (exactly one set) give real referential integrity
+    instead of a polymorphic id.
+    """
 
     __tablename__ = "approvals"
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
-    entity_type: Mapped[str] = mapped_column(String(40))
-    entity_version_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+    rule_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("rule_versions.id", ondelete="RESTRICT"), nullable=True, index=True)
+    document_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("knowledge_document_versions.id", ondelete="RESTRICT"), nullable=True, index=True)
+    pack_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("rule_pack_versions.id", ondelete="RESTRICT"), nullable=True, index=True)
+    agent_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("agent_versions.id", ondelete="RESTRICT"), nullable=True, index=True)
+    release_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("releases.id", ondelete="RESTRICT"), nullable=True, index=True)
+    exception_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("policy_exceptions.id", ondelete="RESTRICT"), nullable=True, index=True)
     content_hash: Mapped[str] = mapped_column(String(64))
     decision: Mapped[str] = mapped_column(String(16))
-    reviewer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    reviewer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
     note: Mapped[str] = mapped_column(Text, default="")
     decided_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
-    __table_args__ = (_states_check("ck_approvals_decision", "decision", ("approved", "rejected")),)
+    __table_args__ = (
+        _states_check("ck_approvals_decision", "decision", ("approved", "rejected")),
+        CheckConstraint(" + ".join(f"CASE WHEN {c} IS NULL THEN 0 ELSE 1 END" for c in APPROVAL_TARGETS) + " = 1",
+                        name="ck_approvals_one_target"),
+    )
+
+    @classmethod
+    def for_target(cls, target: HasApprovals, **fields: Any) -> "Approval":
+        return cls(**{target.__approval_fk__: target.id}, **fields)
 
 
 # ----------------------------------------------------------------------------- rules
@@ -159,6 +214,7 @@ class Rule(Base):
 
 class RuleVersion(ReviewedVersionMixin, Base):
     __tablename__ = "rule_versions"
+    __approval_fk__ = "rule_version_id"
     rule_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("rules.id", ondelete="RESTRICT"), index=True)
     name: Mapped[str] = mapped_column(String(200))
     severity: Mapped[str] = mapped_column(String(16), index=True)
@@ -211,6 +267,7 @@ class KnowledgeDocument(Base):
 
 class KnowledgeDocumentVersion(ReviewedVersionMixin, Base):
     __tablename__ = "knowledge_document_versions"
+    __approval_fk__ = "document_version_id"
     document_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("knowledge_documents.id", ondelete="RESTRICT"),
                                                    index=True)
     title: Mapped[str] = mapped_column(String(300))
@@ -291,6 +348,7 @@ class RulePack(Base):
 
 class RulePackVersion(ReviewedVersionMixin, Base):
     __tablename__ = "rule_pack_versions"
+    __approval_fk__ = "pack_version_id"
     pack_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("rule_packs.id", ondelete="RESTRICT"), index=True)
     pack: Mapped[RulePack] = relationship(back_populates="versions")
     items: Mapped[list["RulePackItem"]] = relationship(back_populates="pack_version", cascade="all, delete-orphan",
@@ -323,6 +381,7 @@ class Agent(Base):
 
 class AgentVersion(ReviewedVersionMixin, Base):
     __tablename__ = "agent_versions"
+    __approval_fk__ = "agent_version_id"
     agent_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agents.id", ondelete="RESTRICT"), index=True)
     instructions: Mapped[str] = mapped_column(Text)
     pack_keys: Mapped[list[str]] = mapped_column(JSONType, default=list)
@@ -339,8 +398,9 @@ class AgentVersion(ReviewedVersionMixin, Base):
 # ----------------------------------------------------------------------------- governance
 
 
-class PolicyException(Base):
+class PolicyException(HasApprovals, Base):
     __tablename__ = "policy_exceptions"
+    __approval_fk__ = "exception_id"
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
     public_id: Mapped[str] = mapped_column(String(32), unique=True)
     rule_version_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("rule_versions.id", ondelete="RESTRICT"), index=True)
@@ -349,9 +409,6 @@ class PolicyException(Base):
     reason: Mapped[str] = mapped_column(Text)
     state: Mapped[str] = mapped_column(String(16), default="requested", index=True)
     requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
-    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
-    reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
-    review_note: Mapped[str] = mapped_column(Text, default="")
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
     revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     revoked_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
@@ -361,8 +418,9 @@ class PolicyException(Base):
                                     ("requested", "approved", "rejected", "revoked")),)
 
 
-class Release(Base):
+class Release(HasApprovals, Base):
     __tablename__ = "releases"
+    __approval_fk__ = "release_id"
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
     release_key: Mapped[str] = mapped_column(String(64), unique=True)
     state: Mapped[str] = mapped_column(String(16), default="candidate", index=True)
@@ -375,9 +433,6 @@ class Release(Base):
     git_commit: Mapped[str | None] = mapped_column(String(64), nullable=True)
     git_tag: Mapped[str | None] = mapped_column(String(120), nullable=True)
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
-    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
-    reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
-    review_note: Mapped[str] = mapped_column(Text, default="")
     published_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     last_error: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

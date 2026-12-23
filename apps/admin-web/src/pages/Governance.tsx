@@ -3,8 +3,8 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { useQuery } from "@tanstack/react-query";
 import { get, patch, post, qs, type Paged } from "../api";
 import { useAuth } from "../auth";
-import { useAction } from "../lifecycle";
-import { ConfirmButton, Empty, ErrorNote, Field, Hash, Loading, PageHead, Pager, Severity, Stamp, When } from "../ui";
+import { ApprovalHistory, useAction } from "../lifecycle";
+import { ConfirmButton, Empty, ErrorNote, Field, Hash, isSameUser, Loading, PageHead, Pager, Person, Severity, Stamp, When } from "../ui";
 
 // ---------------------------------------------------------------- overview
 
@@ -116,7 +116,7 @@ export function ReleasesList() {
                   <td><Stamp state={r.state} /></td>
                   <td className="small">{r.counts.rules} rules, {r.counts.packs} packs, {r.counts.guides} guides</td>
                   <td><Hash value={r.snapshot_hash} /></td>
-                  <td className="small muted"><When value={r.created_at} /><div>{r.created_by}</div></td>
+                  <td className="small muted"><When value={r.created_at} /><div><Person value={r.created_by} /></div></td>
                   <td className="small muted"><When value={r.published_at} /></td>
                 </tr>
               ))}
@@ -148,7 +148,7 @@ export function ReleaseDetail() {
   if (q.isLoading) return <Loading />;
   if (q.error) return <ErrorNote error={q.error} />;
   const r = q.data;
-  const mine = me && r.created_by?.includes(me.user.email);
+  const mine = isSameUser(r.created_by, me?.user.id);
   return (
     <>
       <PageHead crumbs={<Link to="/releases">Releases</Link>} title={<span className="mono">{r.release_key}</span>}
@@ -209,13 +209,13 @@ export function ReleaseDetail() {
           )}
           <div className="panel small stack">
             <h2>Provenance</h2>
-            <div>Built by {r.created_by} <When value={r.created_at} /></div>
-            {r.reviewed_by && <div>Reviewed by {r.reviewed_by} <When value={r.reviewed_at} /> {r.review_note}</div>}
+            <div>Built by <Person value={r.created_by} /> <When value={r.created_at} /></div>
             {r.git_tag && <div>Tag <code>{r.git_tag}</code> at <Hash value={r.git_commit} /></div>}
             {r.manifest_sha256 && <div>Manifest <Hash value={r.manifest_sha256} n={16} /></div>}
             {reg.data?.signing_key_fingerprint && <div>Signing key <Hash value={reg.data.signing_key_fingerprint} n={16} /></div>}
             {r.notes && <div>Notes: {r.notes}</div>}
           </div>
+          <ApprovalHistory rows={r.approvals} title="Release decision" />
           {r.jobs.length > 0 && (
             <div className="panel small">
               <h2>Publish jobs</h2>
@@ -273,11 +273,11 @@ export function ExceptionsPage() {
                   <td className="mono">{e.public_id}</td>
                   <td><Link to={`/rules/${e.rule_id}/v/${e.rule_version}`} className="mono">{e.rule_id}@{e.rule_version}</Link> <Severity value={e.severity} /></td>
                   <td>{e.project_key}<div className="small muted mono">{e.path_globs.join(", ") || "all paths"}</div></td>
-                  <td className="small" style={{ maxWidth: 280 }}>{e.reason}<div className="muted">requested by {e.requested_by}</div>{e.review_note && <div className="muted">review: {e.review_note}</div>}</td>
+                  <td className="small" style={{ maxWidth: 280 }}>{e.reason}<div className="muted">requested by <Person value={e.requested_by} /></div>{e.review_note && <div className="muted">review: {e.review_note}</div>}</td>
                   <td><Stamp state={e.expired && e.state === "approved" ? "expired" : e.state} /></td>
                   <td className="small"><When value={e.expires_at} /></td>
                   <td className="small">
-                    {e.state === "requested" && can("exceptions.review") && !e.requested_by?.includes(me?.user.email ?? "\u0000") && (
+                    {e.state === "requested" && can("exceptions.review") && !isSameUser(e.requested_by, me?.user.id) && (
                       <div className="stack">
                         <input type="text" placeholder="Decision note" value={notes[e.id] ?? ""} onChange={(ev) => setNotes({ ...notes, [e.id]: ev.target.value })} aria-label="Decision note" />
                         <div className="row">

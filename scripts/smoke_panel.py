@@ -3,8 +3,9 @@
     python scripts/smoke_panel.py [base_url]
 
 Dev mode reads the credentials written by scripts/dev_bootstrap.py. Owner mode (for a fresh Docker Compose stack)
-is used when UESH_SMOKE_OWNER_EMAIL and UESH_SMOKE_OWNER_PASSWORD are set: the owner is the author of the seed
-drafts and creates a reviewer and a release manager with random passwords that are never printed.
+is used when UESH_SMOKE_OWNER_EMAIL and UESH_SMOKE_OWNER_PASSWORD are set: the owner submits the seed drafts
+(authored by the disabled system account) and creates a reviewer and a release manager with random passwords that
+are never printed.
 Approves the seeded drafts with the reviewer, builds a release with the release manager, approves it, publishes
 it and waits for the worker.
 """
@@ -70,7 +71,7 @@ def main() -> None:
 
     assert raw.post("/api/v1/releases", json={}).status_code == 401
     if OWNER[0] and OWNER[1]:
-        author = Panel(*OWNER)  # the owner authored the seed drafts in the container bootstrap
+        author = Panel(*OWNER)  # submits the seed drafts, which the system account authored in the bootstrap
         made = {}
         for role in ("security_reviewer", "release_manager"):
             email, pw = f"smoke-{role.replace('_', '-')}-{secrets.token_hex(3)}@example.com", secrets.token_urlsafe(18)

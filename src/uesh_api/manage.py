@@ -116,8 +116,19 @@ def worker(interval: float = 2.0, once: bool = False) -> None:
         time.sleep(interval)
 
 
+@app.command("reassign-seed-drafts")
+def reassign_seed_drafts_cmd() -> None:
+    """Move untouched, unreviewed seed drafts to the system account so the owner can review them. Audited."""
+    from .seed import reassign_seed_drafts
+
+    with _db() as s:
+        moved = reassign_seed_drafts(s)
+        s.commit()
+    typer.echo("reassigned to the system account: " + ", ".join(f"{k} {n}" for k, n in moved.items()))
+
+
 @app.command()
-def bootstrap(seed_content: bool = typer.Option(False, "--seed/--no-seed", help="also load seed drafts authored by the owner")) \
+def bootstrap(seed_content: bool = typer.Option(False, "--seed/--no-seed", help="also load seed drafts, authored by a disabled system account")) \
         -> None:
     """Idempotent first-run setup for containers: migrate, create the signing key and the first owner if missing.
 
@@ -144,10 +155,14 @@ def bootstrap(seed_content: bool = typer.Option(False, "--seed/--no-seed", help=
         os.environ.pop("UESH_BOOTSTRAP_PASSWORD", None)
         typer.echo(f"{users} user(s) exist; owner bootstrap skipped")
     if seed_content:
+        from .seed import ensure_seed_author
+
         with _db() as s:
-            owner = s.execute(select(User).order_by(User.created_at)).scalars().first()
-        if owner is not None:
-            seed(path=[Path("seed/security"), Path("seed/engineering")], author_email=owner.email)
+            author = ensure_seed_author(s)
+            s.commit()
+        # Authored by a disabled system account, so the owner (or any reviewer) can approve the drafts without
+        # breaking the no-self-approval rule.
+        seed(path=[Path("seed/security"), Path("seed/engineering")], author_email=author)
 
 
 @app.command("verify-audit")
