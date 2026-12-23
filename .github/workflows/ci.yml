@@ -114,7 +114,21 @@ jobs:
               fh.write(f"UESH_BOOTSTRAP_PASSWORD={secrets.token_urlsafe(18)}Aa1\n")
           PY
       - name: Build and start the stack
-        run: docker compose --env-file ci-compose.env up -d --build --wait --wait-timeout 300
+        run: |
+          docker compose version
+          docker compose --env-file ci-compose.env up -d --build
+          # Poll readiness instead of `up --wait`: some Compose v2 releases treat the one-shot setup job's exit as a
+          # failure. Then require that setup itself succeeded.
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/healthz >/dev/null && curl -fsS http://127.0.0.1:8080/api/health/ready; then
+              break
+            fi
+            sleep 5
+          done
+          curl -fsS http://127.0.0.1:8080/api/health/ready
+          setup_exit="$(docker inspect -f '{{.State.ExitCode}}' "$(docker compose --env-file ci-compose.env ps -aq setup)")"
+          echo "setup exit code: $setup_exit"
+          test "$setup_exit" = "0"
       - name: Smoke test through the web proxy (owner -> reviewer -> release manager -> publish)
         run: |
           pip install httpx==0.28.1
@@ -123,7 +137,17 @@ jobs:
           python scripts/smoke_panel.py http://127.0.0.1:8080
       - name: Logs on failure
         if: failure()
-        run: docker compose --env-file ci-compose.env logs --no-color | tail -200
+        run: |
+          docker compose --env-file ci-compose.env ps -a
+          docker compose --env-file ci-compose.env logs --no-color > compose-logs.txt 2>&1 || true
+          tail -200 compose-logs.txt
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: compose-logs
+          path: compose-logs.txt
+          retention-days: 7
       - name: Tear down
         if: always()
         run: docker compose --env-file ci-compose.env down -v
