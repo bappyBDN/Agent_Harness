@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -28,7 +28,7 @@ from ..models import (
 from ..services import knowledge as kb
 from ..services import lifecycle
 from ..services.artifacts import document_hash
-from .common import In, Page, parse_uuid, user_label, version_or_404
+from .common import In, Page, created, parse_uuid, user_label, version_or_404
 
 router = APIRouter()
 
@@ -192,7 +192,7 @@ def list_documents(page: Page = Depends(), q: str | None = Query(None, max_lengt
 
 
 @router.post("/knowledge/documents", status_code=201)
-def create_document(body: DocCreateIn, actor: Actor = Depends(require("knowledge.write")),
+def create_document(response: Response, body: DocCreateIn, actor: Actor = Depends(require("knowledge.write")),
                     db: Session = Depends(get_db)):
     if not DOC_ID_RE.match(body.public_id):
         raise invalid("Document ID must look like KB-SECRETS", [{"loc": "public_id", "msg": "invalid format"}])
@@ -208,6 +208,7 @@ def create_document(body: DocCreateIn, actor: Actor = Depends(require("knowledge
     log(db, actor, "document.created", "document", body.public_id, {"version": 1, "flags": v.import_flags})
     db.commit()
     db.refresh(doc)
+    created(response, f"/knowledge/documents/{doc.public_id}")
     return doc_out(doc)
 
 
@@ -226,7 +227,7 @@ def get_document_version(public_id: str, version_no: int, _: Actor = Depends(req
 
 
 @router.post("/knowledge/documents/{public_id}/versions", status_code=201)
-def new_document_version(public_id: str, body: NewVersionIn, actor: Actor = Depends(require("knowledge.write")),
+def new_document_version(response: Response, public_id: str, body: NewVersionIn, actor: Actor = Depends(require("knowledge.write")),
                          db: Session = Depends(get_db)):
     doc = _doc(db, public_id)
     lifecycle.ensure_no_open_draft(doc.versions)
@@ -235,6 +236,7 @@ def new_document_version(public_id: str, body: NewVersionIn, actor: Actor = Depe
                          {f: getattr(src, f) for f in DOC_FIELDS}, body.change_reason)
     log(db, actor, "document.version_created", "document", public_id, {"version": v.version_no})
     db.commit()
+    created(response, f"/knowledge/documents/{public_id}/versions/{v.version_no}")
     return doc_version_detail(db, v)
 
 
@@ -297,7 +299,7 @@ def batch_out(b: ImportBatch) -> dict[str, Any]:
 
 
 @router.post("/imports", status_code=201)
-async def create_import(file: UploadFile = File(...), kind: Literal["documents", "rules"] = Form("documents"),
+async def create_import(response: Response, file: UploadFile = File(...), kind: Literal["documents", "rules"] = Form("documents"),
                         collection: str = Form("security"), actor: Actor = Depends(require("imports.write")),
                         db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     raw = await file.read(settings.max_upload_bytes + 1)
@@ -358,6 +360,7 @@ async def create_import(file: UploadFile = File(...), kind: Literal["documents",
     db.flush()
     log(db, actor, "import.previewed", "import", batch.id, {"filename": name, "items": len(items)})
     db.commit()
+    created(response, f"/imports/{batch.id}")
     return batch_out(batch)
 
 

@@ -24,11 +24,11 @@
 │       ├── context.py    plan builder + local FTS5 guide index
 │       ├── adapters.py   AGENTS.md / CLAUDE.md / SKILL.md / Cursor / Copilot managed output
 │       ├── detect.py session.py report.py
-├── migrations/           Alembic (0001 initial schema; PostgreSQL-only GIN index)
+├── migrations/           Alembic (0001 initial schema with PostgreSQL-only GIN index; 0002 explicit RESTRICT FKs)
 ├── seed/security/        18 rules, 7 guides, 4 packs, Security Agent, categories, collections (original text)
-├── seed/engineering/     13 rules, 2 guides, 2 packs, Backend/API Agent and OOP Agent
+├── seed/engineering/     25 rules, 3 guides, 3 packs, Backend/API, OOP and Database agents
 ├── docker/               api.Dockerfile, web.Dockerfile (nginx), nginx.conf
-├── docker-compose.yml    db, setup (bootstrap), api, worker, web
+├── docker-compose.yml    db, setup (bootstrap), api, worker, nginx
 ├── apps/admin-web/       React + TS + Vite admin panel
 ├── tests/
 │   ├── core/             condition truth tables, release determinism/tamper, resolver, gate

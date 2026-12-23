@@ -33,9 +33,9 @@ Requirements: Docker Engine with Compose v2.
 |---|---|
 | `db` | PostgreSQL 17 on the internal `backend` network only. Data is kept in the `pgdata` volume. |
 | `setup` | One-shot job that runs `uesh-admin bootstrap`. It is idempotent: migrate, create the release signing key if it is missing, create the first owner if no users exist, then load the seed drafts. |
-| `api` | FastAPI on port 8000. The port is not published, so only `web` can reach it. The container runs read-only as uid 10001 with every capability dropped. |
+| `api` | FastAPI on port 8000. The port is not published, so only `nginx` can reach it. The container runs read-only as uid 10001 with every capability dropped. |
 | `worker` | Publish worker (`uesh-admin worker`). It signs approved releases, then commits and tags them in the git registry on the `uesh-var` volume. |
-| `web` | nginx serving the built admin panel. It proxies `/api/` to the API, so the browser sees a single origin. Bound to 127.0.0.1 only. |
+| `nginx` | nginx serving the built admin panel. It reverse-proxies `/api/` to the API, so the browser sees a single origin. It also sets the security headers, applies the 3 MiB upload limit, and overwrites `X-Forwarded-For` so clients cannot spoof their address. Bound to 127.0.0.1 only. |
 
 The `uesh-var` volume holds the release signing private key (`keys/release_signing.pem`) and the policy registry. Back it up. Anyone with the private key can sign releases that projects trust.
 
@@ -66,7 +66,7 @@ docker compose down -v                                # stop and DELETE the data
 
 ### Cookies and HTTPS
 
-Session cookies are `Secure`. Browsers accept Secure cookies on `http://localhost`, so the default setup works locally. For any other host name, put HTTPS in front of the `web` service. Login will silently fail over plain HTTP on a LAN address, because the browser drops the cookie. `UESH_COOKIE_SECURE=false` exists only for local debugging, and production refuses it.
+Session cookies are `Secure`. Browsers accept Secure cookies on `http://localhost`, so the default setup works locally. For any other host name, put HTTPS in front of the `nginx` service (or terminate TLS in it). Login will silently fail over plain HTTP on a LAN address, because the browser drops the cookie. `UESH_COOKIE_SECURE=false` exists only for local debugging, and production refuses it.
 
 ## Run without Docker (development)
 
@@ -96,8 +96,8 @@ CI installs the same versions (see `.github/workflows/ci.yml`). Tests that need 
 ```yaml
 # harness.yaml
 policy:
-  agents: [security-agent, backend-api-agent, oop-agent]
-  packs: [security-web-api, engineering-backend-api, engineering-oop]
+  agents: [security-agent, backend-api-agent, oop-agent, database-agent]
+  packs: [security-web-api, engineering-backend-api, engineering-oop, engineering-database]
 ```
 
 ```sh

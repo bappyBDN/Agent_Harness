@@ -16,7 +16,7 @@ def test_backend_and_oop_agents_can_be_created_but_planned_roles_cannot(login):
     author = login("author")
     build_approved_policy(author, login("reviewer"))
     meta = ok(author.get("/agents/meta"))
-    assert meta["roles_available"] == ["security", "backend", "oop"]
+    assert meta["roles_available"] == ["security", "backend", "oop", "database"]
     assert "frontend" in meta["roles_planned"] and "backend" not in meta["roles_planned"]
 
     ok(author.post("/agents", json=BACKEND), 201)
@@ -66,3 +66,20 @@ def test_agent_changes_need_agents_write_and_independent_review(login):
     ok(reviewer.post("/agents/backend-api-agent/versions/1/review", json={"decision": "approved", "content_hash": h}))
     cand = ok(login("releaser").post("/releases", json={"notes": "agents"}), 201)
     assert cand["counts"]["agents"] == 2
+
+
+def test_created_resources_carry_a_dereferenceable_location(login):
+    author, owner = login("author"), login("owner")
+    build_approved_policy(author, login("reviewer"))
+    r = author.post("/agents", json=BACKEND)
+    assert r.status_code == 201 and r.headers["location"] == "/api/v1/agents/backend-api-agent"
+    assert author.client.get(r.headers["location"]).status_code == 200
+    r = owner.post("/users", json={"email": "new.person@example.com", "display_name": "New", "password":
+                                   "a-long-enough-passphrase", "roles": ["auditor"]})
+    assert r.status_code == 201, r.text
+    assert owner.client.get(r.headers["location"]).json()["email"] == "new.person@example.com"
+    r = author.post("/exceptions", json={"rule_id": "SEC-TENANT-001", "rule_version": 1, "project_key": "pilot",
+                                         "reason": "Legacy endpoint scheduled for removal next sprint",
+                                         "expires_in_days": 14})
+    assert r.status_code == 201, r.text
+    assert author.client.get(r.headers["location"]).json()["state"] == "requested"

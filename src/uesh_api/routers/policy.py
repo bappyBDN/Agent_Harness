@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -20,7 +20,7 @@ from ..errors import conflict, invalid, not_found
 from ..models import Agent, AgentVersion, KnowledgeCollection, Rule, RulePack, RulePackItem, RulePackVersion, RuleVersion
 from ..services import lifecycle
 from ..services.artifacts import agent_artifact, agent_hash, pack_hash
-from .common import In, pydantic_errors, user_label, version_or_404
+from .common import In, created, pydantic_errors, user_label, version_or_404
 
 router = APIRouter()
 
@@ -122,7 +122,7 @@ def get_pack(key: str, _: Actor = Depends(require("read")), db: Session = Depend
 
 
 @router.post("/packs", status_code=201)
-def create_pack(body: PackCreateIn, actor: Actor = Depends(require("packs.write")), db: Session = Depends(get_db)):
+def create_pack(response: Response, body: PackCreateIn, actor: Actor = Depends(require("packs.write")), db: Session = Depends(get_db)):
     if db.execute(select(RulePack).where(RulePack.key == body.key)).scalar_one_or_none():
         raise conflict("PACK_EXISTS", "Pack key already exists")
     pack = RulePack(key=body.key, name=body.name, layer=body.layer, description=body.description,
@@ -134,11 +134,12 @@ def create_pack(body: PackCreateIn, actor: Actor = Depends(require("packs.write"
     log(db, actor, "pack.created", "pack", body.key)
     db.commit()
     db.refresh(pack)
+    created(response, f"/packs/{pack.key}")
     return pack_out(pack)
 
 
 @router.post("/packs/{key}/versions", status_code=201)
-def new_pack_version(key: str, body: NewVersionIn, actor: Actor = Depends(require("packs.write")),
+def new_pack_version(response: Response, key: str, body: NewVersionIn, actor: Actor = Depends(require("packs.write")),
                      db: Session = Depends(get_db)):
     pack = _pack(db, key)
     lifecycle.ensure_no_open_draft(pack.versions)
@@ -151,6 +152,7 @@ def new_pack_version(key: str, body: NewVersionIn, actor: Actor = Depends(requir
     log(db, actor, "pack.version_created", "pack", key, {"version": v.version_no})
     db.commit()
     db.refresh(pack)
+    created(response, f"/packs/{key}")
     return pack_out(pack)
 
 
@@ -318,7 +320,7 @@ def agent_coverage(key: str, version: int | None = Query(None, ge=1), _: Actor =
 
 
 @router.post("/agents", status_code=201)
-def create_agent(body: AgentCreateIn, actor: Actor = Depends(require("agents.write")), db: Session = Depends(get_db)):
+def create_agent(response: Response, body: AgentCreateIn, actor: Actor = Depends(require("agents.write")), db: Session = Depends(get_db)):
     if db.execute(select(Agent).where(Agent.key == body.key)).scalar_one_or_none():
         raise conflict("AGENT_EXISTS", "Agent key already exists")
     data = _validate_agent(db, body.key, body.name, body.role, body)
@@ -330,11 +332,12 @@ def create_agent(body: AgentCreateIn, actor: Actor = Depends(require("agents.wri
     log(db, actor, "agent.created", "agent", body.key)
     db.commit()
     db.refresh(agent)
+    created(response, f"/agents/{agent.key}")
     return agent_out(agent)
 
 
 @router.post("/agents/{key}/versions", status_code=201)
-def new_agent_version(key: str, body: NewVersionIn, actor: Actor = Depends(require("agents.write")),
+def new_agent_version(response: Response, key: str, body: NewVersionIn, actor: Actor = Depends(require("agents.write")),
                       db: Session = Depends(get_db)):
     agent = _agent(db, key)
     lifecycle.ensure_no_open_draft(agent.versions)
@@ -345,6 +348,7 @@ def new_agent_version(key: str, body: NewVersionIn, actor: Actor = Depends(requi
     log(db, actor, "agent.version_created", "agent", key)
     db.commit()
     db.refresh(agent)
+    created(response, f"/agents/{key}")
     return agent_out(agent)
 
 

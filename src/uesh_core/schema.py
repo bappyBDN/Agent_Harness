@@ -163,8 +163,8 @@ ALLOWED_AGENT_TOOLS = (
     "search_knowledge", "write_report",
 )
 # Roles that ship in Phase 1; the others exist in the schema so content can be prepared, but cannot be created yet.
-AVAILABLE_AGENT_ROLES = ("security", "backend", "oop")
-PLANNED_AGENT_ROLES = ("system_design", "database", "frontend", "ai_rag")
+AVAILABLE_AGENT_ROLES = ("security", "backend", "oop", "database")
+PLANNED_AGENT_ROLES = ("system_design", "frontend", "ai_rag")
 
 PROHIBITED_AGENT_ACTIONS = (
     "upload_private_source", "arbitrary_shell", "arbitrary_network", "change_tool_permissions",

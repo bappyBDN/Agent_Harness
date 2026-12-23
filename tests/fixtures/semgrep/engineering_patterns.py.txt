@@ -66,3 +66,49 @@ def counter_ok():
         total += 1
     inc()
     return total
+
+
+@router.post("/createOrder")  # expect: uesh.python.verb-in-route
+def create_order_bad(body: OrderIn):
+    return body
+
+
+@router.get("/orders/{order_id}/delete")  # expect: uesh.python.verb-in-route
+async def delete_via_get(order_id: int):
+    return order_id
+
+
+@router.post("/orders", status_code=201)
+def create_order(body: OrderIn):
+    return body
+
+
+@router.post("/releases/{release_id}/publish")
+def publish(release_id: str):
+    return release_id
+
+
+@router.get("/settings")
+def read_settings():
+    return {}
+
+
+@router.get("/orders/{order_id}")
+def get_order(order_id: int, db):
+    order = db.get(Order, order_id)
+    order.views += 1
+    db.commit()  # expect: uesh.python.get-with-side-effects
+    return order
+
+
+@router.get("/orders")
+def list_orders(db):
+    seen = set()
+    seen.add(1)
+    return db.execute(select(Order)).scalars().all()
+
+
+@router.post("/orders/{order_id}/archive")
+def archive(order_id: int, db):
+    db.commit()
+    return None

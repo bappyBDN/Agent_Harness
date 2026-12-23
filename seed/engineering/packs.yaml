@@ -1,10 +1,16 @@
 - key: engineering-backend-api
   name: Backend and API engineering
   layer: domain
-  description: Reliability and contract rules for services and APIs.
-  rules: [ENG-API-001, ENG-API-002, ENG-API-003, ENG-API-004, ENG-API-005, ENG-API-006, ENG-API-007]
+  description: Reliability, REST and contract rules for services and APIs.
+  rules: [ENG-API-001, ENG-API-002, ENG-API-003, ENG-API-004, ENG-API-005, ENG-API-006, ENG-API-007, ENG-API-008,
+          ENG-API-009, ENG-API-010, ENG-API-011, ENG-API-012]
 - key: engineering-oop
   name: Object-oriented design and SOLID
   layer: domain
   description: Maintainability and design rules for object-oriented code.
   rules: [ENG-OOP-001, ENG-OOP-002, ENG-OOP-003, ENG-OOP-004, ENG-OOP-005, ENG-OOP-006]
+- key: engineering-database
+  name: Database engineering
+  layer: domain
+  description: Normalization, relationships, constraints, ACID transactions and migrations.
+  rules: [ENG-DB-001, ENG-DB-002, ENG-DB-003, ENG-DB-004, ENG-DB-005, ENG-DB-006, ENG-DB-007]

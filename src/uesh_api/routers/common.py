@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from fastapi import Query
+from fastapi import Query, Response
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -63,3 +63,11 @@ def user_label(user) -> dict[str, Any] | None:
     if user is None:
         return None
     return {"id": str(user.id), "display_name": user.display_name}
+
+
+API_PREFIX = "/api/v1"
+
+
+def created(response: Response, path: str) -> None:
+    """REST: a 201 response names the new resource's URL in Location (RFC 9110 section 10.2.2)."""
+    response.headers["Location"] = API_PREFIX + path

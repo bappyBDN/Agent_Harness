@@ -1,0 +1,53 @@
+# UESH-authored Semgrep rules for database engineering rules (Apache-2.0).
+# Each rule maps to a published UESH rule ID; messages name the fix.
+rules:
+  - id: uesh.python.fk-without-ondelete
+    languages: [python]
+    severity: WARNING
+    message: This foreign key does not state what happens when the referenced row is deleted. Pass ondelete= (RESTRICT, CASCADE or SET NULL) so the relationship's behaviour is explicit and enforced by the database (ENG-DB-002).
+    patterns:
+      - pattern: ForeignKey(...)
+      - pattern-not: ForeignKey(..., ondelete=$D, ...)
+
+  - id: uesh.python.commit-in-loop
+    languages: [python]
+    severity: WARNING
+    message: A transaction is committed inside a loop, so a failure part-way leaves some changes saved and others not. Commit once after the loop so the whole operation is atomic (ENG-DB-004).
+    pattern-either:
+      - pattern: |
+          for $X in $Y:
+              ...
+              $S.commit()
+      - pattern: |
+          while $C:
+              ...
+              $S.commit()
+
+  - id: uesh.python.autocommit-mode
+    languages: [python]
+    severity: WARNING
+    message: Autocommit mode makes every statement its own transaction, so multi-statement changes are not atomic. Use explicit transactions (ENG-DB-004).
+    pattern-either:
+      - pattern: create_engine(..., isolation_level="AUTOCOMMIT", ...)
+      - pattern: $X.execution_options(..., isolation_level="AUTOCOMMIT", ...)
+      - pattern: $CONN.autocommit = True
+      - pattern: $DB.connect(..., autocommit=True, ...)
+
+  - id: uesh.python.select-star
+    languages: [python]
+    severity: WARNING
+    message: SELECT * couples code to the table's full column list and reads more than needed. Name the columns (ENG-DB-005).
+    patterns:
+      - pattern: '"$Q"'
+      - metavariable-regex:
+          metavariable: $Q
+          regex: (?is)^\s*select\s+(distinct\s+)?\*\s+from\b
+
+  - id: uesh.python.irreversible-migration
+    languages: [python]
+    severity: WARNING
+    message: This Alembic migration's downgrade() does nothing, so the schema change cannot be rolled back. Implement the reverse operations, or raise an explicit error explaining why it is irreversible (ENG-DB-006).
+    patterns:
+      - pattern: |
+          def downgrade():
+              pass

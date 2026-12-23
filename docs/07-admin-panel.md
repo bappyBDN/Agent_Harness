@@ -27,7 +27,7 @@ stays quiet.
 | Document | `/knowledge/:id[/v/:n]` | Markdown editor with live preview; licence, attribution, source; flags; linked rules; review | `/knowledge/documents/...` |
 | Import | `/knowledge/imports` | Upload → preview (errors, flags, hash) → choose items → import as drafts, or discard | `/imports...` |
 | Rule packs | `/packs`, `/packs/:key` | Layered packs pinning rule versions; override can only be stricter (the select offers only stricter modes) | `/packs...` |
-| Agents | `/agents`, `/agents/new`, `/agents/:key` | List of every agent (security, backend/API, OOP) with role, packs and approval state. Create form limited to the roles that ship now. Detail: instructions, packs, collections, review stages, allowed tools (closed list), always-prohibited actions, budget, model mode, versions, review, and the rules the agent owns from approved pack versions | `/agents...`, `/agents/{key}/coverage` |
+| Agents | `/agents`, `/agents/new`, `/agents/:key` | List of every agent (security, backend/API, OOP, database) with role, packs and approval state. Create form limited to the roles that ship now. Detail: instructions, packs, collections, review stages, allowed tools (closed list), always-prohibited actions, budget, model mode, versions, review, and the rules the agent owns from approved pack versions | `/agents...`, `/agents/{key}/coverage` |
 | Validators | `/validators` | Read-only catalog: tool, minimum version, settings, limitations, usage | `GET /validators` |
 | Releases | `/releases`, `/releases/:id` | Build candidate; diff from parent; contents; approve the snapshot hash; publish with confirmation; job log with retries; roll back | `/releases...` |
 | Exceptions | `/exceptions` | Request (approved, waivable rules only; ≤ 90 days; path globs); approve/reject with a note; revoke | `/exceptions...` |
@@ -65,7 +65,7 @@ stays quiet.
   through cookie and CSRF enforcement, review of all seed content, a candidate, the release manager being refused
   approval, the reviewer's approval and publication, to the dashboard and audit chain verification.
 - Docker Compose: `scripts/smoke_panel.py` (owner mode) passed through the nginx proxy against the containerised API,
-  worker and PostgreSQL 17: owner bootstrap, new reviewer and release manager, approval of 9 guides, 31 rules,
-  6 packs and 3 agents, signed publication, and the agents' rule coverage. CI repeats this on every push.
+  worker and PostgreSQL 17: owner bootstrap, new reviewer and release manager, approval of 10 guides, 43 rules,
+  7 packs and 4 agents, signed publication, and the agents' rule coverage. CI repeats this on every push.
 - **Not done:** a browser-driven UI test. The browser automation available here could not reach the local server, so
   no screen was clicked through or screenshotted. A Playwright suite is the next item in the roadmap.

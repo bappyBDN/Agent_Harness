@@ -56,3 +56,30 @@ erDiagram
 secrets: gitleaks runs with `--redact`. The `.harness/` directory carries its own `.gitignore` (`*`).
 
 Not yet implemented from blueprint section 15.1: `agent_usage` (no native agent exposes the data in Phase 1).
+
+## Integrity and transactions (migration 0002)
+
+- **Normalization.** The schema is in third normal form. Each entity's identity lives in one table (`rules`,
+  `knowledge_documents`, `rule_packs`, `agents`), and each change is an immutable row in its `*_versions` table.
+  Many-to-many relationships use join tables (`rule_pack_items`, `rule_knowledge_links`, `release_items`,
+  `user_roles`). JSON columns hold only opaque, validated documents that are never joined on: conditions, check
+  bindings, audit details and release snapshots.
+- **Relationships.** All 44 foreign keys declare their delete behaviour:
+  - 38 are `RESTRICT`: authorship, review, categories, collections, versions, releases and exceptions. History is
+    append-only and users are disabled, never deleted.
+  - 6 are `CASCADE`, for owned children: sessions and roles of a user, pack items, rule-knowledge links, release
+    items and knowledge chunks.
+
+  Migration 0002 converted the 34 implicit `NO ACTION` keys. It works on PostgreSQL (by reflected constraint
+  names) and on SQLite (batch table rebuilds), and it is reversible. Tested: upgrade, downgrade to base, upgrade
+  again, then `alembic check`, on PostgreSQL 17 and SQLite.
+- **Constraints.** Every lifecycle state is a `CHECK` constraint. Business keys are `UNIQUE`: rule IDs, document
+  IDs, pack, agent and release keys, and version numbers per parent. A violation is returned as
+  `409 CONSTRAINT_VIOLATION`.
+- **Atomicity.** One request is one transaction, committed once. Handlers never commit inside a loop; the CI
+  self-scan checks this with `uesh.python.commit-in-loop`. A failed request leaves no partial rows (tested).
+- **Isolation.** PostgreSQL runs at `READ COMMITTED`. Lost updates on versions are prevented by optimistic locking
+  in the database (`version_id_col` on `revision`, so updates carry `WHERE revision = <read>`). Publish jobs are
+  claimed with `SELECT ... FOR UPDATE SKIP LOCKED`. Tested with two concurrent sessions: the second writer fails.
+- **Durability.** PostgreSQL defaults are kept (synchronous commit and fsync on). Signed releases are also
+  committed and tagged in the git registry.

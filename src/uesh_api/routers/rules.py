@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import String, cast, or_, select
 from sqlalchemy.orm import Session
@@ -17,7 +17,7 @@ from ..errors import ApiError, conflict, invalid, not_found
 from ..models import Approval, KnowledgeDocumentVersion, Rule, RuleCategory, RuleKnowledgeLink, RuleVersion, User
 from ..services import lifecycle
 from ..services.artifacts import rule_artifact, rule_hash
-from .common import In, Page, parse_uuid, pydantic_errors, user_label, version_or_404
+from .common import In, Page, created, parse_uuid, pydantic_errors, user_label, version_or_404
 
 router = APIRouter()
 
@@ -224,7 +224,7 @@ def list_rules(
 
 
 @router.post("/rules", status_code=201)
-def create_rule(body: RuleCreateIn, actor: Actor = Depends(require("rules.write")), db: Session = Depends(get_db)):
+def create_rule(response: Response, body: RuleCreateIn, actor: Actor = Depends(require("rules.write")), db: Session = Depends(get_db)):
     if not RULE_ID_RE.match(body.public_id):
         raise invalid("Rule ID must look like SEC-AUTHZ-001", [{"loc": "public_id", "msg": "invalid format"}])
     if db.execute(select(Rule).where(Rule.public_id == body.public_id)).scalar_one_or_none():
@@ -244,6 +244,7 @@ def create_rule(body: RuleCreateIn, actor: Actor = Depends(require("rules.write"
     log(db, actor, "rule.created", "rule", rule.public_id, {"version": 1})
     db.commit()
     db.refresh(rule)
+    created(response, f"/rules/{rule.public_id}")
     return rule_out(rule)
 
 
@@ -276,7 +277,7 @@ def diff_version(public_id: str, version_no: int, against: int | None = None, _:
 
 
 @router.post("/rules/{public_id}/versions", status_code=201)
-def new_version(public_id: str, body: NewVersionIn, actor: Actor = Depends(require("rules.write")),
+def new_version(response: Response, public_id: str, body: NewVersionIn, actor: Actor = Depends(require("rules.write")),
                 db: Session = Depends(get_db)):
     rule = _get_rule(db, public_id)
     if rule.lifecycle == "archived":
@@ -291,6 +292,7 @@ def new_version(public_id: str, body: NewVersionIn, actor: Actor = Depends(requi
     log(db, actor, "rule.version_created", "rule", public_id, {"version": v.version_no, "from": src.version_no})
     db.commit()
     db.refresh(v)
+    created(response, f"/rules/{public_id}/versions/{v.version_no}")
     return version_detail(db, v)
 
 

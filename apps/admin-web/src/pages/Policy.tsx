@@ -153,6 +153,7 @@ const ROLE_HINT: Record<string, string> = {
   security: "Reviews changes against mandatory security rules and reports the gate as the harness computed it.",
   backend: "Builds and reviews services: typed contracts, timeouts, pagination, idempotency and transactions.",
   oop: "Keeps object-oriented code easy to change and test, applying SOLID with judgement.",
+  database: "Designs and reviews schemas, relationships, constraints, transactions (ACID) and migrations.",
 };
 const roleName = (r: string) => ROLE_LABEL[r] ?? r.replaceAll("_", " ");
 

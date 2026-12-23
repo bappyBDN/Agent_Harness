@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import yaml
+from fastapi import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -43,7 +44,7 @@ def load_seed(db: Session, root: Path, author_email: str) -> dict[str, int]:
             summary["skipped"] += 1
             continue
         content = (root / "guides" / d.pop("file")).read_text(encoding="utf-8")
-        knowledge.create_document(knowledge.DocCreateIn(**d, content=content), actor, db)
+        knowledge.create_document(Response(), knowledge.DocCreateIn(**d, content=content), actor, db)
         summary["documents"] += 1
     for r in _load(root / "rules.yaml"):
         if db.execute(select(Rule).where(Rule.public_id == r["public_id"])).scalar_one_or_none():
@@ -55,21 +56,21 @@ def load_seed(db: Session, root: Path, author_email: str) -> dict[str, int]:
             links.append({"document_version_id": str(doc.versions[-1].id)})
         if "applies_when" in r:  # artifact vocabulary -> API field name
             r["condition"] = r.pop("applies_when")
-        rules.create_rule(rules.RuleCreateIn(**r, knowledge_links=links), actor, db)
+        rules.create_rule(Response(), rules.RuleCreateIn(**r, knowledge_links=links), actor, db)
         summary["rules"] += 1
     for p in _load(root / "packs.yaml"):
         if db.execute(select(RulePack).where(RulePack.key == p["key"])).scalar_one_or_none():
             summary["skipped"] += 1
             continue
         items = [{"rule_id": rid, "version": 1} for rid in p.pop("rules")]
-        policy.create_pack(policy.PackCreateIn(**p, items=items), actor, db)
+        policy.create_pack(Response(), policy.PackCreateIn(**p, items=items), actor, db)
         summary["packs"] += 1
     for a in _load(root / "agents.yaml"):
         if db.execute(select(Agent).where(Agent.key == a["key"])).scalar_one_or_none():
             summary["skipped"] += 1
             continue
         try:
-            policy.create_agent(policy.AgentCreateIn(**a), actor, db)
+            policy.create_agent(Response(), policy.AgentCreateIn(**a), actor, db)
             summary["agents"] += 1
         except ApiError as exc:
             raise SystemExit(f"agent {a['key']}: {exc.message} {exc.details}") from exc

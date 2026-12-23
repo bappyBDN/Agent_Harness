@@ -30,7 +30,7 @@ from ..security import (
     token_hash,
     verify_password,
 )
-from .common import In, Page, parse_uuid
+from .common import In, Page, created, parse_uuid
 
 router = APIRouter()
 
@@ -192,7 +192,7 @@ def list_users(page: Page = Depends(), _: Actor = Depends(require("users.manage"
 
 
 @router.post("/users", status_code=201)
-def create_user(body: UserCreateIn, actor: Actor = Depends(require("users.manage")), db: Session = Depends(get_db)):
+def create_user(response: Response, body: UserCreateIn, actor: Actor = Depends(require("users.manage")), db: Session = Depends(get_db)):
     if db.execute(select(User).where(func.lower(User.email) == body.email.lower())).scalar_one_or_none():
         raise ApiError(409, "EMAIL_EXISTS", "A user with this email already exists")
     problems = password_problems(body.password, body.email)
@@ -204,6 +204,15 @@ def create_user(body: UserCreateIn, actor: Actor = Depends(require("users.manage
     db.flush()
     log(db, actor, "user.created", "user", user.id, {"email": user.email, "roles": user.role_keys})
     db.commit()
+    created(response, f"/users/{user.id}")
+    return user_out(user)
+
+
+@router.get("/users/{user_id}")
+def get_user(user_id: str, _: Actor = Depends(require("users.manage")), db: Session = Depends(get_db)):
+    user = db.get(User, parse_uuid(user_id, "user"))
+    if user is None:
+        raise not_found("user")
     return user_out(user)
 
 

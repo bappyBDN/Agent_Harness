@@ -13,10 +13,12 @@ from typing import Any
 
 PY_FRAMEWORKS = {"fastapi": "fastapi", "django": "django", "flask": "flask", "starlette": "starlette",
                  "sqlalchemy": "sqlalchemy", "langchain": "langchain", "openai": "openai", "anthropic": "anthropic",
-                 "pyjwt": "pyjwt", "argon2-cffi": "argon2", "passlib": "passlib", "llama-index": "llamaindex"}
+                 "pyjwt": "pyjwt", "argon2-cffi": "argon2", "passlib": "passlib", "llama-index": "llamaindex",
+                 "sqlmodel": "sqlmodel", "alembic": "alembic", "peewee": "peewee", "tortoise-orm": "tortoise"}
 JS_FRAMEWORKS = {"react": "react", "next": "nextjs", "vue": "vue", "express": "express", "@nestjs/core": "nestjs",
                  "svelte": "svelte", "@angular/core": "angular", "jsonwebtoken": "jsonwebtoken", "openai": "openai",
-                 "@anthropic-ai/sdk": "anthropic", "langchain": "langchain", "prisma": "prisma"}
+                 "@anthropic-ai/sdk": "anthropic", "langchain": "langchain", "prisma": "prisma",
+                 "typeorm": "typeorm", "sequelize": "sequelize", "drizzle-orm": "drizzle", "knex": "knex"}
 DB_HINTS = {"psycopg": "postgresql", "psycopg2": "postgresql", "asyncpg": "postgresql", "pg": "postgresql",
             "mysqlclient": "mysql", "pymysql": "mysql", "mysql2": "mysql", "pymongo": "mongodb", "mongoose": "mongodb",
             "sqlite3": "sqlite", "better-sqlite3": "sqlite"}

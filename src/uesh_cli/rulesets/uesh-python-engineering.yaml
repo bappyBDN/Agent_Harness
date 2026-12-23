@@ -77,3 +77,46 @@ rules:
     message: Module-level state is mutated through `global`. Pass state explicitly or encapsulate it in an object (ENG-OOP-003).
     # A regex, because Semgrep's `global $X` pattern also matches `nonlocal`, which is not module state.
     pattern-regex: (?m)^[ \t]*global[ \t]+\w
+
+  - id: uesh.python.verb-in-route
+    languages: [python]
+    severity: WARNING
+    message: The route path names an action (get, create, update, delete...). Name the resource with a plural noun and let the HTTP method say what happens, e.g. POST /orders instead of POST /createOrder (ENG-API-008).
+    patterns:
+      - pattern-either:
+          - pattern: |
+              @$R.$M("$PATH", ...)
+              def $F(...):
+                  ...
+          - pattern: |
+              @$R.$M("$PATH", ...)
+              async def $F(...):
+                  ...
+      - metavariable-regex:
+          metavariable: $M
+          regex: ^(get|post|put|patch|delete|route|api_route)$
+      - metavariable-regex:
+          metavariable: $PATH
+          regex: .*/([Gg]et|[Cc]reate|[Uu]pdate|[Dd]elete|[Rr]emove|[Aa]dd|[Ff]etch|[Ll]ist|[Mm]ake|[Ss]et)([A-Z_-][\w-]*)?(/|$)
+
+  - id: uesh.python.get-with-side-effects
+    languages: [python]
+    severity: WARNING
+    message: A GET handler changes data. GET must be safe and idempotent (caches, crawlers and retries repeat it); use POST, PUT, PATCH or DELETE for changes (ENG-API-009).
+    patterns:
+      - pattern-either:
+          - pattern-inside: |
+              @$R.get(...)
+              def $F(...):
+                  ...
+          - pattern-inside: |
+              @$R.get(...)
+              async def $F(...):
+                  ...
+      - pattern-either:
+          - pattern: $S.commit()
+          - pattern: $S.delete($OBJ)
+          - pattern: $S.execute($Q.update(...))
+          - pattern: $S.execute(update(...))
+          - pattern: $S.execute(delete(...))
+          - pattern: $S.execute(insert(...))

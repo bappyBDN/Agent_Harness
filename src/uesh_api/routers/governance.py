@@ -6,7 +6,7 @@ import re
 from datetime import timedelta
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Header, Query, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
@@ -32,7 +32,7 @@ from ..models import (
     User,
 )
 from ..services import releases as rel
-from .common import In, Page, parse_uuid, user_label
+from .common import In, Page, created, parse_uuid, user_label
 
 router = APIRouter()
 
@@ -107,11 +107,12 @@ def list_releases(page: Page = Depends(), _: Actor = Depends(require("read")), d
 
 
 @router.post("/releases", status_code=201)
-def create_candidate(body: CandidateIn, actor: Actor = Depends(require("releases.create")),
+def create_candidate(response: Response, body: CandidateIn, actor: Actor = Depends(require("releases.create")),
                      db: Session = Depends(get_db)):
     r = rel.build_candidate(db, actor.id, body.notes)
     log(db, actor, "release.candidate_created", "release", r.release_key, {"snapshot_hash": r.snapshot_hash})
     db.commit()
+    created(response, f"/releases/{r.id}")
     return release_out(db, r, full=True)
 
 
@@ -180,7 +181,7 @@ def get_job(job_id: str, _: Actor = Depends(require("read")), db: Session = Depe
 
 
 @router.post("/releases/{release_id}/rollback-candidates", status_code=201)
-def rollback(release_id: str, body: CandidateIn, actor: Actor = Depends(require("releases.create")),
+def rollback(response: Response, release_id: str, body: CandidateIn, actor: Actor = Depends(require("releases.create")),
              db: Session = Depends(get_db)):
     src = db.get(Release, parse_uuid(release_id, "release"))
     if src is None:
@@ -188,6 +189,7 @@ def rollback(release_id: str, body: CandidateIn, actor: Actor = Depends(require(
     r = rel.build_rollback_candidate(db, actor.id, src, body.notes)
     log(db, actor, "release.rollback_candidate_created", "release", r.release_key, {"source": src.release_key})
     db.commit()
+    created(response, f"/releases/{r.id}")
     return release_out(db, r, full=True)
 
 
@@ -259,7 +261,7 @@ def list_exceptions(page: Page = Depends(), state: str | None = None, _: Actor =
 
 
 @router.post("/exceptions", status_code=201)
-def request_exception(body: ExceptionIn, actor: Actor = Depends(require("exceptions.request")),
+def request_exception(response: Response, body: ExceptionIn, actor: Actor = Depends(require("exceptions.request")),
                       db: Session = Depends(get_db)):
     rule = db.execute(select(Rule).where(Rule.public_id == body.rule_id)).scalar_one_or_none()
     rv = next((v for v in rule.versions if v.version_no == body.rule_version), None) if rule else None
@@ -276,6 +278,15 @@ def request_exception(body: ExceptionIn, actor: Actor = Depends(require("excepti
     db.flush()
     log(db, actor, "exception.requested", "exception", e.public_id, body.model_dump())
     db.commit()
+    created(response, f"/exceptions/{e.id}")
+    return exception_out(db, e)
+
+
+@router.get("/exceptions/{exc_id}")
+def get_exception(exc_id: str, _: Actor = Depends(require("read")), db: Session = Depends(get_db)):
+    e = db.get(PolicyException, parse_uuid(exc_id, "exception"))
+    if e is None:
+        raise not_found("exception")
     return exception_out(db, e)
 
 

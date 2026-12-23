@@ -19,6 +19,7 @@ RULESETS = REPO / "src" / "uesh_cli" / "rulesets"
 @pytest.mark.skipif(not SEMGREP.exists(), reason="pinned semgrep not installed in .tools")
 @pytest.mark.parametrize("ruleset, fixture, suffix", [
     ("uesh-python-engineering", "engineering_patterns.py.txt", ".py"),
+    ("uesh-python-database", "database_patterns.py.txt", ".py"),
 ])
 def test_ruleset_matches_annotated_fixture(tmp_path, ruleset, fixture, suffix):
     src = REPO / "tests" / "fixtures" / "semgrep" / fixture

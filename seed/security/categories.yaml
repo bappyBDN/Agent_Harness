@@ -11,10 +11,10 @@
 - {key: security.logging, name: Logging and error handling}
 - {key: security.supply_chain, name: Dependencies and supply chain}
 - {key: security.ai, name: AI agents and RAG}
-# Engineering domains. Backend/API and OOP ship rules and agents (seed/engineering); the others are planned.
+# Engineering domains. Backend/API, OOP and database ship rules and agents (seed/engineering); the others are planned.
 - {key: engineering, name: Engineering}
 - {key: engineering.system_design, name: System design (planned)}
-- {key: engineering.database, name: Database engineering (planned)}
+- {key: engineering.database, name: Database engineering}
 - {key: engineering.backend, name: Backend and API}
 - {key: engineering.oop, name: Object-oriented design and SOLID}
 - {key: engineering.frontend, name: Frontend (planned)}

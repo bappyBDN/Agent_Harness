@@ -5,6 +5,8 @@ from typing import Any
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.exc import StaleDataError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 
@@ -55,6 +57,18 @@ def install(app) -> None:
         code = {401: "UNAUTHENTICATED", 403: "FORBIDDEN", 404: "NOT_FOUND", 405: "METHOD_NOT_ALLOWED"}.get(
             exc.status_code, "HTTP_ERROR")
         return JSONResponse(_body(request, code, str(exc.detail)), status_code=exc.status_code)
+
+    @app.exception_handler(StaleDataError)
+    async def _stale(request: Request, exc: StaleDataError):
+        # The row's revision changed between read and write: another request won the race (lost-update guard).
+        return JSONResponse(_body(request, "VERSION_CONFLICT", "This item was changed by someone else at the same "
+                                  "time. Refresh and try again."), status_code=409)
+
+    @app.exception_handler(IntegrityError)
+    async def _integrity(request: Request, exc: IntegrityError):
+        # A database constraint (unique, foreign key, check) rejected the change; the transaction was rolled back.
+        return JSONResponse(_body(request, "CONSTRAINT_VIOLATION", "The change conflicts with existing data and "
+                                  "was not saved."), status_code=409)
 
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception):  # never leak internals

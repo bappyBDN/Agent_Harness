@@ -1,0 +1,47 @@
+from sqlalchemy import ForeignKey, create_engine
+
+
+class Order:
+    customer_id = mapped_column(ForeignKey("customers.id"))  # expect: uesh.python.fk-without-ondelete
+    owner_id = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    note_id = mapped_column(ForeignKey("notes.id", ondelete="SET NULL"), nullable=True)
+
+
+def import_rows(session, rows):
+    for row in rows:  # expect: uesh.python.commit-in-loop
+        session.add(row)
+        session.commit()
+
+
+def import_rows_ok(session, rows):
+    for row in rows:
+        session.add(row)
+    session.commit()
+
+
+def drain(session, queue):
+    while queue:  # expect: uesh.python.commit-in-loop
+        session.add(queue.pop())
+        session.commit()
+
+
+engine = create_engine("postgresql://h/db", isolation_level="AUTOCOMMIT")  # expect: uesh.python.autocommit-mode
+engine_ok = create_engine("postgresql://h/db", isolation_level="REPEATABLE READ")
+
+
+def raw(conn):
+    conn.autocommit = True  # expect: uesh.python.autocommit-mode
+
+
+def report(cur):
+    cur.execute("SELECT * FROM orders WHERE id = %s", (1,))  # expect: uesh.python.select-star
+    cur.execute("select id, total from orders where id = %s", (1,))
+    cur.execute("SELECT count(*) FROM orders")
+
+
+def upgrade():
+    op.add_column("orders", sa.Column("total", sa.Integer()))
+
+
+def downgrade():  # expect: uesh.python.irreversible-migration
+    pass

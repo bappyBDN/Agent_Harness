@@ -166,7 +166,7 @@ def test_agent_rejects_unknown_tools_and_planned_roles(login):
     base = {"key": "agent-x", "name": "Agent", "instructions": "Review diffs safely and report evidence only."}
     r = author.post("/agents", json={**base, "allowed_tools": ["arbitrary_shell"]})
     assert r.status_code == 422
-    r = author.post("/agents", json={**base, "role": "database"})
+    r = author.post("/agents", json={**base, "role": "frontend"})
     assert r.status_code == 422 and "later phase" in r.text
     r = author.post("/agents", json={**base, "model_policy": {"mode": "remote_allowed"}})
     assert r.status_code == 422 and "provider" in r.text

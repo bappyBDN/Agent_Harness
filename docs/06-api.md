@@ -12,7 +12,21 @@ application. Interactive docs (`/api/docs`) are available outside production onl
 - **Errors** use one envelope: `{"error": {"code", "message", "request_id", "details"}}`. Unhandled errors return a
   generic 500 with the request id; stack traces never leave the server.
 - **Pagination**: `page` (1..10000) and `page_size` (1..100); responses are `{items, total, page, page_size}`.
-- **Concurrency**: edits send the version's `revision`; a stale revision is `409 VERSION_CONFLICT`.
+- **REST**: resources are plural nouns under a versioned prefix (`/api/v1`). Methods carry the action, and GET
+  never changes data (checked by `uesh.python.get-with-side-effects` in CI). Non-CRUD state transitions are POST
+  sub-resources (`/versions/{n}/submit`, `/releases/{id}/publish`). Creates return `201` with a `Location` header
+  that resolves with GET; asynchronous publishing returns `202`; logout and password change return `204`.
+- **Concurrency**: edits send the version's `revision`. The application checks it, and the database enforces it as
+  well: every version UPDATE carries `WHERE revision = <read>` (SQLAlchemy `version_id_col`). A concurrent writer
+  therefore gets `409 VERSION_CONFLICT` and cannot silently overwrite another edit.
+- **Transactions**: each request is one transaction that commits once or rolls back. A database constraint
+  violation (unique, foreign key, check) is `409 CONSTRAINT_VIOLATION`, with no database details in the body.
+- **Relationships**: every foreign key declares its delete behaviour. History references are `RESTRICT`, so
+  approved versions, releases and audit subjects cannot be deleted from under their references. Owned children
+  (sessions, roles, pack items, links, release items, chunks) are `CASCADE` (migration 0002).
+- **Catalogs** (`/packs`, `/agents`, `/rule-categories`, `/knowledge/collections`, `/roles`, `/validators`) are
+  returned whole. They are small, governance-bounded sets. Everything that grows with use is paginated: rules,
+  documents, users, releases, exceptions, imports and audit logs.
 - **Review** sends the `content_hash` the reviewer saw. The server recomputes it, and a mismatch is
   `409 CONTENT_TAMPERED`. Self-approval is `403 SELF_APPROVAL_FORBIDDEN`.
 - **Publish** requires an `Idempotency-Key` header (8–100 chars). A replay returns the original job with `200`.
@@ -20,13 +34,13 @@ application. Interactive docs (`/api/docs`) are available outside production onl
 
 ## Key error codes
 
-`VERSION_CONFLICT`, `CONTENT_TAMPERED`, `INVALID_TRANSITION`, `SELF_APPROVAL_FORBIDDEN`, `NON_WAIVABLE`,
+`VERSION_CONFLICT`, `CONSTRAINT_VIOLATION`, `CONTENT_TAMPERED`, `INVALID_TRANSITION`, `SELF_APPROVAL_FORBIDDEN`, `NON_WAIVABLE`,
 `RELEASE_INVALID` (release validator errors in `details`), `RULE_EXISTS`, `RULE_ARCHIVED`, `IMPORT_FINALISED`,
 `PAYLOAD_TOO_LARGE`, `TOO_MANY_ATTEMPTS` (429), `CSRF_FAILED`, `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`.
 
 ## Endpoints and required permission
 
-Generated from the route table (77 operations). "signed in" means any valid session; "public" routes are the only
+Generated from the route table (78 operations, including the two health checks that are not in the OpenAPI document). "signed in" means any valid session; "public" routes are the only
 ones reachable without a session, and `tests/api/test_auth_rbac.py` fails if any other route is.
 
 | Method | Path | Permission |
@@ -41,6 +55,7 @@ ones reachable without a session, and `tests/api/test_auth_rbac.py` fails if any
 | GET | `/roles` | read |
 | GET | `/users` | users.manage |
 | POST | `/users` | users.manage |
+| GET | `/users/{user_id}` | users.manage |
 | PATCH | `/users/{user_id}` | users.manage |
 | GET | `/rule-categories` | read |
 | POST | `/rule-categories` | rules.write |
@@ -102,6 +117,7 @@ ones reachable without a session, and `tests/api/test_auth_rbac.py` fails if any
 | GET | `/integrations/registry/status` | read |
 | GET | `/exceptions` | read |
 | POST | `/exceptions` | exceptions.request |
+| GET | `/exceptions/{exc_id}` | read |
 | POST | `/exceptions/{exc_id}/review` | exceptions.review |
 | POST | `/exceptions/{exc_id}/revoke` | exceptions.review |
 | GET | `/audit-logs` | audit.read |

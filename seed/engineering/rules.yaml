@@ -90,7 +90,9 @@
   short_directive: Each request commits all of its database changes once or none at all; no commits inside loops and no slow external calls inside an open transaction.
   applies_when: {field: project.database, operator: exists}
   enforcement: {mode: review}
-  guides: [KB-BACKEND-API]
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-database, rule_ids: [uesh.python.commit-in-loop]}, required: false}
+  guides: [KB-BACKEND-API, KB-DATABASE]
   tags: [backend, database, transactions]
 - public_id: ENG-OOP-001
   category: engineering.oop
@@ -159,3 +161,192 @@
   enforcement: {mode: warn}
   guides: [KB-OOP-SOLID]
   tags: [oop, solid, lsp]
+- public_id: ENG-API-008
+  category: engineering.backend
+  name: Resource-oriented REST paths
+  severity: low
+  priority: 50
+  short_directive: Name API resources with plural nouns and let the HTTP method carry the action; model non-CRUD state transitions as POST to a sub-resource, never verbs like /createOrder.
+  applies_when:
+    all:
+      - {field: project.exposes_api, operator: eq, value: true}
+      - {field: project.languages, operator: contains, value: python}
+  enforcement: {mode: warn}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-engineering, rule_ids: [uesh.python.verb-in-route]}, required: true}
+  guides: [KB-BACKEND-API]
+  sources:
+    - {framework: RFC 9110, reference: "HTTP Semantics, Methods", url: "https://www.rfc-editor.org/rfc/rfc9110#name-methods"}
+  tags: [api, rest]
+- public_id: ENG-API-009
+  category: engineering.backend
+  name: Safe and idempotent GET
+  severity: medium
+  priority: 65
+  short_directive: GET and HEAD handlers never change data; caches, prefetchers and retries repeat them. Use POST, PUT, PATCH or DELETE for changes.
+  applies_when:
+    all:
+      - {field: project.exposes_api, operator: eq, value: true}
+      - {field: project.languages, operator: contains, value: python}
+  enforcement: {mode: warn}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-engineering, rule_ids: [uesh.python.get-with-side-effects]}, required: true}
+  guides: [KB-BACKEND-API]
+  sources:
+    - {framework: RFC 9110, reference: "9.2.1 Safe Methods", url: "https://www.rfc-editor.org/rfc/rfc9110#name-safe-methods"}
+  tags: [api, rest, http]
+- public_id: ENG-API-010
+  category: engineering.backend
+  name: Meaningful status codes and one error format
+  severity: low
+  priority: 50
+  short_directive: Return status codes by meaning (201 with Location on create, 204 on delete, 404, 409 for conflicts, 422 for invalid input) and one consistent error envelope with no internal details.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: review}
+  guides: [KB-BACKEND-API]
+  sources:
+    - {framework: RFC 9110, reference: Status Codes, url: "https://www.rfc-editor.org/rfc/rfc9110#name-status-codes"}
+    - {framework: RFC 9457, reference: Problem Details for HTTP APIs, url: "https://www.rfc-editor.org/rfc/rfc9457"}
+  tags: [api, rest, errors]
+- public_id: ENG-API-011
+  category: engineering.backend
+  name: Concurrency control on updates
+  severity: medium
+  priority: 60
+  short_directive: Updates carry the version the client read (ETag with If-Match, or a revision field) and are rejected with 409 or 412 when it no longer matches, so concurrent edits never silently overwrite each other.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: review}
+  guides: [KB-BACKEND-API, KB-DATABASE]
+  sources:
+    - {framework: RFC 9110, reference: "13.1.1 If-Match", url: "https://www.rfc-editor.org/rfc/rfc9110#name-if-match"}
+  tags: [api, rest, concurrency]
+- public_id: ENG-API-012
+  category: engineering.backend
+  name: Versioned, backward-compatible API contract
+  severity: low
+  priority: 45
+  short_directive: Version the API (for example /api/v1), make only additive changes within a version, and publish the contract as OpenAPI kept in sync with the code.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: warn}
+  guides: [KB-BACKEND-API]
+  sources:
+    - {framework: OpenAPI Specification, reference: "3.1", url: "https://spec.openapis.org/oas/v3.1.0"}
+  tags: [api, rest, versioning]
+- public_id: ENG-DB-001
+  category: engineering.database
+  name: Normalize to third normal form by default
+  severity: medium
+  priority: 55
+  short_directive: Store each fact once in the table where it belongs (one value per column, no copied attributes, lists become child tables); denormalize only deliberately, with a documented sync mechanism.
+  applies_when:
+    any:
+      - {field: project.database, operator: exists}
+      - {field: project.frameworks, operator: contains_any, value: [sqlalchemy, sqlmodel, django, alembic, peewee, tortoise, prisma, typeorm, sequelize, drizzle, knex]}
+  enforcement: {mode: review}
+  guides: [KB-DATABASE]
+  tags: [database, normalization, schema]
+- public_id: ENG-DB-002
+  category: engineering.database
+  name: Explicit foreign keys and delete behaviour
+  severity: medium
+  priority: 65
+  short_directive: Declare a foreign key for every reference and state its delete behaviour (RESTRICT for history, CASCADE for owned children, SET NULL for optional links).
+  applies_when:
+    all:
+      - {field: project.languages, operator: contains, value: python}
+      - any:
+          - {field: project.database, operator: exists}
+          - {field: project.frameworks, operator: contains_any, value: [sqlalchemy, sqlmodel, django, alembic, peewee, tortoise]}
+  enforcement: {mode: warn}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-database, rule_ids: [uesh.python.fk-without-ondelete]}, required: true}
+  guides: [KB-DATABASE]
+  sources:
+    - {framework: PostgreSQL documentation, reference: "5.5.5 Foreign Keys", url: "https://www.postgresql.org/docs/current/ddl-constraints.html#DDL-CONSTRAINTS-FK"}
+  tags: [database, relations, integrity]
+- public_id: ENG-DB-003
+  category: engineering.database
+  name: Enforce invariants with database constraints
+  severity: medium
+  priority: 60
+  short_directive: Declare NOT NULL, UNIQUE, CHECK and foreign key constraints for every rule the data must always satisfy, and map constraint violations to a 409 conflict rather than a server error.
+  applies_when:
+    any:
+      - {field: project.database, operator: exists}
+      - {field: project.frameworks, operator: contains_any, value: [sqlalchemy, sqlmodel, django, alembic, peewee, tortoise, prisma, typeorm, sequelize, drizzle, knex]}
+  enforcement: {mode: review}
+  guides: [KB-DATABASE]
+  sources:
+    - {framework: PostgreSQL documentation, reference: "5.5 Constraints", url: "https://www.postgresql.org/docs/current/ddl-constraints.html"}
+  tags: [database, constraints, integrity]
+- public_id: ENG-DB-004
+  category: engineering.database
+  name: Atomic, isolated transactions (ACID)
+  severity: medium
+  priority: 75
+  short_directive: Run each business operation as one short transaction that commits once or rolls back; never commit in a loop or use autocommit for multi-statement changes, and prevent lost updates with optimistic locking, SELECT FOR UPDATE or SERIALIZABLE.
+  applies_when:
+    all:
+      - {field: project.languages, operator: contains, value: python}
+      - any:
+          - {field: project.database, operator: exists}
+          - {field: project.frameworks, operator: contains_any, value: [sqlalchemy, sqlmodel, django, alembic, peewee, tortoise]}
+  enforcement: {mode: warn}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-database, rule_ids: [uesh.python.commit-in-loop, uesh.python.autocommit-mode]}, required: true}
+  guides: [KB-DATABASE]
+  sources:
+    - {framework: PostgreSQL documentation, reference: "13.2 Transaction Isolation", url: "https://www.postgresql.org/docs/current/transaction-iso.html"}
+    - {framework: SQLAlchemy documentation, reference: Configuring a Version Counter, url: "https://docs.sqlalchemy.org/en/20/orm/versioning.html"}
+  tags: [database, transactions, acid, concurrency]
+- public_id: ENG-DB-005
+  category: engineering.database
+  name: Select explicit columns
+  severity: low
+  priority: 40
+  short_directive: Name the columns a query reads instead of SELECT *, so schema changes do not break code or expose new columns.
+  applies_when:
+    all:
+      - {field: project.languages, operator: contains, value: python}
+      - any:
+          - {field: project.database, operator: exists}
+          - {field: project.frameworks, operator: contains_any, value: [sqlalchemy, sqlmodel, django, alembic, peewee, tortoise]}
+  enforcement: {mode: warn}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-database, rule_ids: [uesh.python.select-star]}, required: true}
+  guides: [KB-DATABASE]
+  tags: [database, sql]
+- public_id: ENG-DB-006
+  category: engineering.database
+  name: Reversible, versioned migrations
+  severity: medium
+  priority: 55
+  short_directive: Make every schema change a versioned migration with a working downgrade, or a downgrade that raises an explicit error when the change cannot be undone; never leave downgrade empty.
+  applies_when:
+    all:
+      - {field: project.languages, operator: contains, value: python}
+      - any:
+          - {field: project.database, operator: exists}
+          - {field: project.frameworks, operator: contains_any, value: [sqlalchemy, sqlmodel, django, alembic, peewee, tortoise]}
+  enforcement: {mode: warn}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-database, rule_ids: [uesh.python.irreversible-migration]}, required: true}
+  guides: [KB-DATABASE]
+  sources:
+    - {framework: Alembic documentation, reference: Tutorial, url: "https://alembic.sqlalchemy.org/en/latest/tutorial.html"}
+  tags: [database, migrations]
+- public_id: ENG-DB-007
+  category: engineering.database
+  name: Index foreign keys and hot query paths
+  severity: low
+  priority: 45
+  short_directive: Index foreign key columns, frequent filter and sort columns and unique business keys, and load related rows in one query instead of N+1 loops.
+  applies_when:
+    any:
+      - {field: project.database, operator: exists}
+      - {field: project.frameworks, operator: contains_any, value: [sqlalchemy, sqlmodel, django, alembic, peewee, tortoise, prisma, typeorm, sequelize, drizzle, knex]}
+  enforcement: {mode: review}
+  guides: [KB-DATABASE]
+  sources:
+    - {framework: PostgreSQL documentation, reference: "11 Indexes", url: "https://www.postgresql.org/docs/current/indexes.html"}
+  tags: [database, performance, indexes]

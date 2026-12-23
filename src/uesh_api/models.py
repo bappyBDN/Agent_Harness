@@ -99,13 +99,20 @@ class ReviewedVersionMixin:
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
+    @declared_attr.directive
+    def __mapper_args__(cls) -> dict:
+        # The database enforces the optimistic lock: every UPDATE carries `WHERE revision = <value read>`, so a
+        # concurrent change makes it match no row and the transaction fails (409) instead of silently
+        # overwriting. The application still sets the next revision itself (version_id_generator=False).
+        return {"version_id_col": cls.__table__.c.revision, "version_id_generator": False}
+
     @declared_attr
     def authored_by(cls) -> Mapped[uuid.UUID]:
-        return mapped_column(ForeignKey("users.id"))
+        return mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
 
     @declared_attr
     def reviewed_by(cls) -> Mapped[uuid.UUID | None]:
-        return mapped_column(ForeignKey("users.id"), nullable=True)
+        return mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
 
 
 class Approval(Base):
@@ -117,7 +124,7 @@ class Approval(Base):
     entity_version_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
     content_hash: Mapped[str] = mapped_column(String(64))
     decision: Mapped[str] = mapped_column(String(16))
-    reviewer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    reviewer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     note: Mapped[str] = mapped_column(Text, default="")
     decided_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     __table_args__ = (_states_check("ck_approvals_decision", "decision", ("approved", "rejected")),)
@@ -132,16 +139,16 @@ class RuleCategory(Base):
     key: Mapped[str] = mapped_column(String(80), unique=True)
     name: Mapped[str] = mapped_column(String(120))
     description: Mapped[str] = mapped_column(Text, default="")
-    parent_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("rule_categories.id"), nullable=True)
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("rule_categories.id", ondelete="RESTRICT"), nullable=True)
 
 
 class Rule(Base):
     __tablename__ = "rules"
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
     public_id: Mapped[str] = mapped_column(String(40), unique=True, index=True)
-    category_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("rule_categories.id"), index=True)
+    category_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("rule_categories.id", ondelete="RESTRICT"), index=True)
     lifecycle: Mapped[str] = mapped_column(String(16), default="active", index=True)
-    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow, index=True)
     category: Mapped[RuleCategory] = relationship(lazy="joined")
@@ -192,9 +199,9 @@ class KnowledgeDocument(Base):
     __tablename__ = "knowledge_documents"
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
     public_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
-    collection_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("knowledge_collections.id"), index=True)
+    collection_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("knowledge_collections.id", ondelete="RESTRICT"), index=True)
     lifecycle: Mapped[str] = mapped_column(String(16), default="active")
-    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
     collection: Mapped[KnowledgeCollection] = relationship(lazy="joined")
@@ -244,7 +251,7 @@ class RuleKnowledgeLink(Base):
     __tablename__ = "rule_knowledge_links"
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
     rule_version_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("rule_versions.id", ondelete="CASCADE"))
-    document_version_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("knowledge_document_versions.id"))
+    document_version_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("knowledge_document_versions.id", ondelete="RESTRICT"))
     link_type: Mapped[str] = mapped_column(String(32), default="implementation_guide")
     rule_version: Mapped[RuleVersion] = relationship(back_populates="knowledge_links")
     document_version: Mapped[KnowledgeDocumentVersion] = relationship(lazy="joined")
@@ -260,7 +267,7 @@ class ImportBatch(Base):
     state: Mapped[str] = mapped_column(String(16), default="previewed")
     items: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list)
     result: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict)
-    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     __table_args__ = (_states_check("ck_import_state", "state", ("previewed", "confirmed", "discarded")),)
 
@@ -276,7 +283,7 @@ class RulePack(Base):
     layer: Mapped[str] = mapped_column(String(16), default="domain")
     description: Mapped[str] = mapped_column(Text, default="")
     lifecycle: Mapped[str] = mapped_column(String(16), default="active")
-    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     versions: Mapped[list["RulePackVersion"]] = relationship(back_populates="pack",
                                                              order_by="RulePackVersion.version_no", lazy="selectin")
@@ -296,7 +303,7 @@ class RulePackItem(Base):
     __tablename__ = "rule_pack_items"
     pack_version_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("rule_pack_versions.id", ondelete="CASCADE"),
                                                        primary_key=True)
-    rule_version_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("rule_versions.id"), primary_key=True)
+    rule_version_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("rule_versions.id", ondelete="RESTRICT"), primary_key=True)
     enforcement_override: Mapped[str | None] = mapped_column(String(16), nullable=True)
     pack_version: Mapped[RulePackVersion] = relationship(back_populates="items")
     rule_version: Mapped[RuleVersion] = relationship(lazy="joined")
@@ -308,7 +315,7 @@ class Agent(Base):
     key: Mapped[str] = mapped_column(String(64), unique=True)
     name: Mapped[str] = mapped_column(String(200))
     role: Mapped[str] = mapped_column(String(32), default="security")
-    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     versions: Mapped[list["AgentVersion"]] = relationship(back_populates="agent", order_by="AgentVersion.version_no",
                                                           lazy="selectin")
@@ -336,18 +343,18 @@ class PolicyException(Base):
     __tablename__ = "policy_exceptions"
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
     public_id: Mapped[str] = mapped_column(String(32), unique=True)
-    rule_version_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("rule_versions.id"), index=True)
+    rule_version_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("rule_versions.id", ondelete="RESTRICT"), index=True)
     project_key: Mapped[str] = mapped_column(String(64), index=True)
     path_globs: Mapped[list[str]] = mapped_column(JSONType, default=list)
     reason: Mapped[str] = mapped_column(Text)
     state: Mapped[str] = mapped_column(String(16), default="requested", index=True)
-    requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
-    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     review_note: Mapped[str] = mapped_column(Text, default="")
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
     revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
-    revoked_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    revoked_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     rule_version: Mapped[RuleVersion] = relationship(lazy="joined")
     __table_args__ = (_states_check("ck_exception_state", "state",
@@ -360,15 +367,15 @@ class Release(Base):
     release_key: Mapped[str] = mapped_column(String(64), unique=True)
     state: Mapped[str] = mapped_column(String(16), default="candidate", index=True)
     notes: Mapped[str] = mapped_column(Text, default="")
-    parent_release_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("releases.id"), nullable=True)
-    rollback_of_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("releases.id"), nullable=True)
+    parent_release_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("releases.id", ondelete="RESTRICT"), nullable=True)
+    rollback_of_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("releases.id", ondelete="RESTRICT"), nullable=True)
     snapshot: Mapped[dict[str, Any]] = mapped_column(JSONType)
     snapshot_hash: Mapped[str] = mapped_column(String(64))
     manifest_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     git_commit: Mapped[str | None] = mapped_column(String(64), nullable=True)
     git_tag: Mapped[str | None] = mapped_column(String(120), nullable=True)
-    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
-    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     review_note: Mapped[str] = mapped_column(Text, default="")
     published_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
@@ -387,12 +394,12 @@ class ReleaseItem(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
     release_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("releases.id", ondelete="CASCADE"), index=True)
     artifact_kind: Mapped[str] = mapped_column(String(16))
-    rule_version_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("rule_versions.id"), nullable=True)
-    document_version_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("knowledge_document_versions.id"),
+    rule_version_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("rule_versions.id", ondelete="RESTRICT"), nullable=True)
+    document_version_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("knowledge_document_versions.id", ondelete="RESTRICT"),
                                                                   nullable=True)
-    pack_version_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("rule_pack_versions.id"), nullable=True)
-    agent_version_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("agent_versions.id"), nullable=True)
-    exception_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("policy_exceptions.id"), nullable=True)
+    pack_version_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("rule_pack_versions.id", ondelete="RESTRICT"), nullable=True)
+    agent_version_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("agent_versions.id", ondelete="RESTRICT"), nullable=True)
+    exception_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("policy_exceptions.id", ondelete="RESTRICT"), nullable=True)
     __table_args__ = (
         CheckConstraint(
             "(CASE WHEN rule_version_id IS NULL THEN 0 ELSE 1 END + CASE WHEN document_version_id IS NULL THEN 0 ELSE 1 END"
@@ -406,7 +413,7 @@ class ReleaseItem(Base):
 class PublishJob(Base):
     __tablename__ = "publish_jobs"
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
-    release_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("releases.id"), index=True)
+    release_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("releases.id", ondelete="RESTRICT"), index=True)
     idempotency_key: Mapped[str] = mapped_column(String(120), unique=True)
     state: Mapped[str] = mapped_column(String(16), default="queued", index=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
@@ -415,7 +422,7 @@ class PublishJob(Base):
     next_attempt_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     last_error: Mapped[str] = mapped_column(Text, default="")
     log: Mapped[list[str]] = mapped_column(JSONType, default=list)
-    requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
     __table_args__ = (_states_check("ck_job_state", "state", ("queued", "running", "succeeded", "failed")),)

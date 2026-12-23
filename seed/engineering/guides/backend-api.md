@@ -62,3 +62,47 @@ exponential backoff and jitter. Never retry in a tight loop, and never retry val
 ## One unit of work per request (ENG-API-007)
 A request either commits all of its changes or none. Open the transaction at the boundary, do the work, commit
 once. Avoid commits inside loops and external calls inside an open transaction.
+
+## REST: resources and methods (ENG-API-008, ENG-API-009)
+Name resources with plural nouns and let the HTTP method carry the action:
+
+| Method | Path | Meaning | Success |
+|---|---|---|---|
+| GET | `/orders` | list (paginated) | 200 |
+| POST | `/orders` | create | 201 with a `Location: /orders/{id}` header |
+| GET | `/orders/{id}` | read | 200, or 404 |
+| PATCH | `/orders/{id}` | change some fields | 200 |
+| PUT | `/orders/{id}` | replace | 200 |
+| DELETE | `/orders/{id}` | delete or archive | 204 |
+
+Avoid verbs in paths (`/getOrders`, `/createOrder`, `/orders/delete`). A state transition that is not plain
+CRUD is modelled as a sub-resource with POST, such as `POST /orders/{id}/cancellation` or
+`POST /releases/{id}/publish`.
+
+GET, HEAD, PUT and DELETE are idempotent, and GET and HEAD are also *safe*: they never change data. Caches,
+prefetchers and retries repeat them. Never commit, insert, update or delete in a GET handler.
+
+## REST: status codes and errors (ENG-API-010)
+Use one error envelope everywhere, for example `{"error": {"code", "message", "details", "request_id"}}`, and
+choose status codes by meaning:
+
+| Code | When |
+|---|---|
+| 400 | malformed request |
+| 401 | not signed in |
+| 403 | signed in, but not allowed |
+| 404 | not found (also when the caller must not learn that it exists) |
+| 409 | conflict with the current state, a stale revision, or a constraint violation |
+| 422 | well-formed but invalid input |
+| 429 | rate limited |
+| 500 | unexpected, with no internals in the body |
+
+## REST: concurrency control (ENG-API-011)
+Clients that edit a resource send back the version they read. That is either an `ETag` with `If-Match`, or a
+`revision` field. The server applies the change only if the version still matches, and otherwise answers 409 or 412.
+This prevents lost updates when two people edit the same thing (see ENG-DB-004).
+
+## REST: versioning and compatibility (ENG-API-012)
+Put a major version in the path (`/api/v1`) or in a media type. Within a version, only add things: optional
+fields, new endpoints. Removing or renaming a field, or changing its meaning, needs a new major version and a
+deprecation period. Publish the contract as OpenAPI and keep it in sync with the code.

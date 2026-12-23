@@ -2232,6 +2232,43 @@
     "summary": "Request Exception"
    }
   },
+  "/api/v1/exceptions/{exc_id}": {
+   "get": {
+    "operationId": "get_exception_api_v1_exceptions__exc_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "exc_id",
+      "required": true,
+      "schema": {
+       "title": "Exc Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Exception"
+   }
+  },
   "/api/v1/exceptions/{exc_id}/review": {
    "post": {
     "operationId": "review_exception_api_v1_exceptions__exc_id__review_post",
@@ -4429,6 +4466,41 @@
    }
   },
   "/api/v1/users/{user_id}": {
+   "get": {
+    "operationId": "get_user_api_v1_users__user_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "user_id",
+      "required": true,
+      "schema": {
+       "title": "User Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get User"
+   },
    "patch": {
     "operationId": "patch_user_api_v1_users__user_id__patch",
     "parameters": [
