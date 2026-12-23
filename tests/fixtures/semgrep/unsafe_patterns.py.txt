@@ -1,0 +1,21 @@
+import hashlib, os, pickle, random, subprocess, yaml, requests, jwt
+
+def q(cur, order_id, name):
+    cur.execute(f"SELECT * FROM orders WHERE id = {order_id}")
+    sql = "SELECT * FROM t WHERE n = '%s'" % name
+    cur.execute(sql)
+    cur.execute("SELECT 1 WHERE id = %s", (order_id,))  # safe
+
+subprocess.run("ls " + os.environ["X"], shell=True)
+os.system("rm x")
+eval(input())
+eval("1+1")  # constant: not flagged
+yaml.load(open("a"))
+yaml.load(open("a"), Loader=yaml.SafeLoader)  # safe
+pickle.loads(b"")
+requests.get("https://x", verify=False)
+hashlib.md5(b"pw")
+hashlib.md5(b"etag", usedforsecurity=False)  # safe
+reset_token = "".join(random.choice("abc") for _ in range(8))
+jwt.decode(tok, options={"verify_signature": False})
+app.run(debug=True)

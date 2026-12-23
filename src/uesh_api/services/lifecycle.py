@@ -1,0 +1,87 @@
+"""Shared draft -> in_review -> approved/rejected lifecycle for every versioned entity."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Literal
+
+from sqlalchemy.orm import Session
+
+from ..config import Settings
+from ..db import utcnow
+from ..deps import Actor, log
+from ..errors import ApiError, conflict
+from ..models import Approval
+
+EDITABLE = ("draft", "rejected")
+
+
+def ensure_editable(version, expected_revision: int | None) -> None:
+    if version.state not in EDITABLE:
+        raise conflict("VERSION_IMMUTABLE",
+                       f"Version {version.version_no} is {version.state}; create a new version to change it")
+    if expected_revision is not None and expected_revision != version.revision:
+        raise conflict("VERSION_CONFLICT", "This draft was modified by someone else. Refresh and review the "
+                       "latest version.", {"current_revision": version.revision})
+
+
+def mark_edited(version) -> None:
+    version.revision += 1
+    version.content_hash = None
+    if version.state == "rejected":
+        version.state = "draft"
+
+
+def ensure_no_open_draft(versions) -> None:
+    open_v = [v for v in versions if v.state in ("draft", "in_review", "rejected")]
+    if open_v:
+        raise conflict("OPEN_DRAFT_EXISTS",
+                       f"Version {open_v[0].version_no} is still {open_v[0].state}; finish or edit it first")
+
+
+def submit(db: Session, actor: Actor, version, entity_type: str, entity_label: str,
+           compute_hash: Callable[[], str], expected_revision: int | None) -> None:
+    ensure_editable(version, expected_revision)
+    version.content_hash = compute_hash()
+    version.state = "in_review"
+    version.submitted_at = utcnow()
+    version.revision += 1
+    log(db, actor, f"{entity_type}.submitted", entity_type, entity_label,
+        {"version": version.version_no, "content_hash": version.content_hash})
+
+
+def review(db: Session, actor: Actor, settings: Settings, version, entity_type: str, entity_label: str,
+           decision: Literal["approved", "rejected"], expected_hash: str, note: str,
+           compute_hash: Callable[[], str]) -> None:
+    if version.state != "in_review":
+        raise conflict("INVALID_TRANSITION", f"Only in_review versions can be reviewed (state is {version.state})")
+    if expected_hash != version.content_hash:
+        raise conflict("CONTENT_CHANGED", "The reviewed content hash does not match the submitted version",
+                       {"content_hash": version.content_hash})
+    if compute_hash() != version.content_hash:
+        raise conflict("CONTENT_TAMPERED", "Stored content no longer matches its submitted hash; resubmit")
+    if version.authored_by == actor.id and not (settings.allow_self_approval and settings.environment != "prod"):
+        log(db, actor, f"{entity_type}.review_denied", entity_type, entity_label,
+            {"reason": "self-approval"}, outcome="denied")
+        db.commit()
+        raise ApiError(403, "SELF_APPROVAL_FORBIDDEN", "Authors cannot review their own changes")
+    if decision == "rejected" and not note.strip():
+        raise ApiError(422, "VALIDATION_FAILED", "A rejection needs a reason")
+    version.state = decision
+    version.reviewed_by = actor.id
+    version.reviewed_at = utcnow()
+    version.review_note = note
+    version.revision += 1
+    db.add(Approval(entity_type=entity_type, entity_version_id=version.id, content_hash=version.content_hash,
+                    decision=decision, reviewer_id=actor.id, note=note))
+    log(db, actor, f"{entity_type}.{decision}", entity_type, entity_label,
+        {"version": version.version_no, "content_hash": version.content_hash, "note": note})
+
+
+def latest_approved(versions):
+    approved = [v for v in versions if v.state == "approved"]
+    return max(approved, key=lambda v: v.version_no) if approved else None
+
+
+def next_version_no(versions) -> int:
+    return max((v.version_no for v in versions), default=0) + 1

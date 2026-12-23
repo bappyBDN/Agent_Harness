@@ -1,0 +1,24 @@
+# Put in the policy-registry repository. Independently re-verifies every published release:
+# signature against the pinned public key, per-file hashes, file allowlist, schema and references.
+name: verify-policy-release
+on:
+  push:
+    tags: ["release/*"]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install the harness at a pinned ref
+        # Replace with your UESH repository and a full commit SHA.
+        run: python -m pip install "uesh @ git+https://example.invalid/your-org/uesh.git@REPLACE_WITH_COMMIT_SHA"
+      - name: Verify
+        env:
+          UESH_RELEASE_PUBLIC_KEY: ${{ vars.UESH_RELEASE_PUBLIC_KEY }}
+        run: harness verify-release . --key "$UESH_RELEASE_PUBLIC_KEY"

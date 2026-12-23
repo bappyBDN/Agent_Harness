@@ -1,0 +1,98 @@
+# UESH control plane + local harness CI. Actions are pinned to commit SHAs (tag in the comment).
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: uesh
+          POSTGRES_PASSWORD: ci-only-not-a-secret
+          POSTGRES_DB: uesh_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U uesh" --health-interval 5s --health-timeout 5s --health-retries 10
+    strategy:
+      matrix:
+        database: [sqlite, postgresql]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned dependencies
+        run: |
+          python -m pip install -r requirements.lock
+          python -m pip install --no-deps -e .
+      - name: Install pinned scanners (checksum-verified)
+        run: |
+          python -m venv .tools/venv
+          .tools/venv/bin/pip install semgrep==1.190.0 bandit==1.9.4
+          mkdir -p .tools/bin && cd .tools/bin
+          curl -sSLo gl.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.0/gitleaks_8.30.0_linux_x64.tar.gz
+          echo "79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e  gl.tgz" | sha256sum -c -
+          tar xzf gl.tgz gitleaks && rm gl.tgz
+      - name: Tests
+        env:
+          UESH_TEST_DATABASE_URL: ${{ matrix.database == 'postgresql' && 'postgresql+psycopg://uesh:ci-only-not-a-secret@localhost:5432/uesh_test' || '' }}
+        run: python -m pytest -q -rs
+      - name: Migrations apply cleanly
+        if: matrix.database == 'postgresql'
+        env:
+          UESH_DATABASE_URL: postgresql+psycopg://uesh:ci-only-not-a-secret@localhost:5432/uesh_test
+        run: |
+          python - <<'PY'
+          import sqlalchemy as sa
+          e = sa.create_engine("postgresql+psycopg://uesh:ci-only-not-a-secret@localhost:5432/uesh_test")
+          with e.begin() as c:
+              c.execute(sa.text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
+          PY
+          python -m uesh_api.manage migrate
+          python -m alembic downgrade base && python -m uesh_api.manage migrate
+          python -m alembic check
+
+  security-scan:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Scanners
+        run: |
+          python -m pip install semgrep==1.190.0 bandit==1.9.4
+          curl -sSLo gl.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.0/gitleaks_8.30.0_linux_x64.tar.gz
+          echo "79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e  gl.tgz" | sha256sum -c -
+          tar xzf gl.tgz gitleaks
+      - name: Secrets (history)
+        run: ./gitleaks git . --redact --no-banner
+      - name: Semgrep (bundled UESH rules)
+        run: semgrep scan --config src/uesh_cli/rulesets --metrics off --error --exclude tests/fixtures src apps/admin-web/src
+      - name: Bandit
+        run: bandit -r src -q -ll
+
+  admin-web:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: apps/admin-web
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: apps/admin-web/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm run build

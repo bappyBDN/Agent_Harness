@@ -1,0 +1,293 @@
+"""Release candidates, publish worker and Git policy-registry synchronisation."""
+
+from __future__ import annotations
+
+import logging
+import os
+import subprocess
+import threading
+from datetime import timedelta
+from pathlib import Path
+
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from uesh_core.canonical import sha256_text
+from uesh_core.release import ReleaseError, Snapshot, build_release, validate_snapshot, verify_release_dir, write_release
+from uesh_core.schema import ExceptionArtifact
+from uesh_core.signing import load_private_key, public_key_b64
+
+from .. import audit
+from ..config import Settings
+from ..db import utcnow
+from ..errors import invalid
+from ..models import (
+    Agent,
+    PolicyException,
+    PublishJob,
+    Release,
+    ReleaseItem,
+    RulePack,
+    User,
+)
+from .artifacts import agent_artifact, exception_artifact, guide_artifact, pack_artifact, rule_artifact
+from .lifecycle import latest_approved
+
+log = logging.getLogger("uesh.publish")
+GIT_TIMEOUT = 60
+
+
+def current_exceptions(db: Session, rule_version_ids: set) -> list[PolicyException]:
+    now = utcnow()
+    rows = db.execute(select(PolicyException).where(PolicyException.state == "approved")).scalars()
+    return [e for e in rows if e.expires_at > now and e.rule_version_id in rule_version_ids]
+
+
+def _approver_label(db: Session, user_id) -> str:
+    u = db.get(User, user_id) if user_id else None
+    return u.display_name if u else "unknown"
+
+
+def next_release_key(db: Session) -> str:
+    prefix = f"r{utcnow():%Y.%m.%d}"
+    existing = db.execute(select(Release.release_key).where(Release.release_key.like(f"{prefix}-%"))).scalars().all()
+    nums = [int(k.rsplit("-", 1)[1]) for k in existing if k.rsplit("-", 1)[1].isdigit()]
+    return f"{prefix}-{max(nums, default=0) + 1}"
+
+
+def latest_published(db: Session) -> Release | None:
+    return db.execute(select(Release).where(Release.state == "published")
+                      .order_by(Release.published_at.desc()).limit(1)).scalar_one_or_none()
+
+
+def build_candidate(db: Session, actor_id, notes: str = "") -> Release:
+    errors: list[str] = []
+    items: list[ReleaseItem] = []
+    rule_versions, guides, packs, agents = {}, {}, [], []
+    for pack in db.execute(select(RulePack).where(RulePack.lifecycle == "active")).scalars():
+        pv = latest_approved(pack.versions)
+        if pv is None:
+            continue
+        packs.append(pack_artifact(pv))
+        items.append(ReleaseItem(artifact_kind="pack", pack_version_id=pv.id))
+        for item in pv.items:
+            rv = item.rule_version
+            if rv.state != "approved":
+                errors.append(f"pack {pack.key} includes {rv.rule.public_id}@{rv.version_no} which is {rv.state}")
+            rule_versions[rv.id] = rv
+    if not packs:
+        raise invalid("No approved rule pack exists; approve at least one pack before creating a release")
+    for rv in rule_versions.values():
+        items.append(ReleaseItem(artifact_kind="rule", rule_version_id=rv.id))
+        for link in rv.knowledge_links:
+            dv = link.document_version
+            if dv.state != "approved":
+                errors.append(f"{rv.rule.public_id}@{rv.version_no} links {dv.document.public_id}@{dv.version_no} "
+                              f"which is {dv.state}")
+            elif dv.id not in guides:
+                guides[dv.id] = dv
+                items.append(ReleaseItem(artifact_kind="guide", document_version_id=dv.id))
+    for agent in db.execute(select(Agent)).scalars():
+        av = latest_approved(agent.versions)
+        if av is not None:
+            agents.append(agent_artifact(av))
+            items.append(ReleaseItem(artifact_kind="agent", agent_version_id=av.id))
+    exceptions = current_exceptions(db, set(rule_versions))
+    for e in exceptions:
+        items.append(ReleaseItem(artifact_kind="exception", exception_id=e.id))
+    if errors:
+        raise invalid("Release candidate has unapproved references", errors, code="RELEASE_INVALID")
+
+    parent = latest_published(db)
+    snap = Snapshot(
+        release_key=next_release_key(db), created_at=utcnow(),
+        parent_release_key=parent.release_key if parent else None,
+        rules=[rule_artifact(rv) for rv in rule_versions.values()], packs=packs, agents=agents,
+        guides=[guide_artifact(dv) for dv in guides.values()],
+        exceptions=[ExceptionArtifact.model_validate(exception_artifact(e, _approver_label(db, e.reviewed_by)))
+                    for e in exceptions],
+    )
+    problems = validate_snapshot(snap)
+    if problems:
+        raise invalid("Release candidate failed policy validation", problems, code="RELEASE_INVALID")
+    release = Release(release_key=snap.release_key, notes=notes, snapshot=snap.to_dict(),
+                      snapshot_hash=snap.snapshot_hash(), created_by=actor_id,
+                      parent_release_id=parent.id if parent else None, items=items)
+    db.add(release)
+    db.flush()
+    return release
+
+
+def build_rollback_candidate(db: Session, actor_id, source: Release, notes: str) -> Release:
+    if source.state not in ("published", "superseded"):
+        raise invalid("Only published or superseded releases can be rolled back to")
+    snap = Snapshot.from_dict(source.snapshot)
+    rule_ids = {(r.id, r.version) for r in snap.rules}
+    # Exceptions are re-evaluated *now*: a rollback must not resurrect revoked/expired waivers.
+    current = [e for e in db.execute(select(PolicyException).where(PolicyException.state == "approved")).scalars()
+               if e.expires_at > utcnow() and (e.rule_version.rule.public_id, e.rule_version.version_no) in rule_ids]
+    snap.exceptions = [ExceptionArtifact.model_validate(exception_artifact(e, _approver_label(db, e.reviewed_by)))
+                       for e in current]
+    parent = latest_published(db)
+    snap.release_key, snap.created_at = next_release_key(db), utcnow()
+    snap.parent_release_key = parent.release_key if parent else None
+    problems = validate_snapshot(snap)
+    if problems:
+        raise invalid("Rollback candidate failed validation", problems, code="RELEASE_INVALID")
+    items = [ReleaseItem(artifact_kind=i.artifact_kind, rule_version_id=i.rule_version_id,
+                         document_version_id=i.document_version_id, pack_version_id=i.pack_version_id,
+                         agent_version_id=i.agent_version_id) for i in source.items if i.artifact_kind != "exception"]
+    items += [ReleaseItem(artifact_kind="exception", exception_id=e.id) for e in current]
+    release = Release(release_key=snap.release_key, notes=notes or f"Rollback to {source.release_key}",
+                      snapshot=snap.to_dict(), snapshot_hash=snap.snapshot_hash(), created_by=actor_id,
+                      parent_release_id=parent.id if parent else None, rollback_of_id=source.id, items=items)
+    db.add(release)
+    db.flush()
+    return release
+
+
+# --------------------------------------------------------------------------- git
+
+
+def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1"}
+    return subprocess.run(
+        ["git", "-c", "user.name=UESH Publisher", "-c", "user.email=uesh-publisher@localhost",
+         "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", *args],
+        cwd=repo, capture_output=True, text=True, timeout=GIT_TIMEOUT, check=check, env=env, shell=False,
+    )
+
+
+def ensure_registry(repo: Path) -> None:
+    repo.mkdir(parents=True, exist_ok=True)
+    if not (repo / ".git").exists():
+        _git(repo, "init", "-q", "-b", "main")
+    (repo / ".gitattributes").write_text("* text eol=lf\n", encoding="utf-8", newline="\n")
+
+
+def _tag_commit(repo: Path, tag: str) -> str | None:
+    res = _git(repo, "rev-list", "-n", "1", tag, check=False)
+    return res.stdout.strip() or None if res.returncode == 0 else None
+
+
+README = """# UESH policy registry
+
+Generated by the UESH publish worker. **Do not edit by hand**: every file is listed with its
+SHA-256 in `manifest.json`, and `manifest.sig` is an Ed25519 signature over the manifest.
+Local harnesses verify both against a pinned public key before activating a release.
+
+Release: `{key}`
+"""
+
+
+# --------------------------------------------------------------------------- worker
+
+
+def _claim(db: Session) -> PublishJob | None:
+    now = utcnow()
+    job = db.execute(
+        select(PublishJob).where(or_(
+            (PublishJob.state == "queued") & (PublishJob.next_attempt_at <= now),
+            (PublishJob.state == "running") & (PublishJob.lease_until < now),
+        )).order_by(PublishJob.created_at).limit(1).with_for_update(skip_locked=True)
+    ).scalar_one_or_none()
+    if job is None:
+        return None
+    job.state, job.lease_until, job.attempts = "running", now + timedelta(minutes=5), job.attempts + 1
+    db.commit()
+    return job
+
+
+def run_publish(db: Session, settings: Settings, job: PublishJob) -> None:
+    release = db.get(Release, job.release_id)
+    assert release is not None
+    repo = settings.registry_path.resolve()
+    tag = f"release/{release.release_key}"
+    steps: list[str] = list(job.log or [])
+    try:
+        if not settings.signing_key_path.exists():
+            raise RuntimeError("release signing key not found; run `uesh-admin generate-signing-key`")
+        key = load_private_key(settings.signing_key_path)
+        pub = public_key_b64(key)
+        snap = Snapshot.from_dict(release.snapshot)
+        if snap.snapshot_hash() != release.snapshot_hash:
+            raise RuntimeError("stored snapshot does not match its approved hash")
+        ensure_registry(repo)
+
+        existing = _tag_commit(repo, tag)
+        if existing:  # crash recovery: git already has this release; verify and reconcile
+            _git(repo, "checkout", "-q", "main")
+            verified = verify_release_dir(repo, [pub])
+            if verified.manifest.release_key != release.release_key:
+                raise RuntimeError(f"tag {tag} exists but working tree holds {verified.manifest.release_key}")
+            commit = existing
+            steps.append(f"reconciled existing tag {tag} at {commit[:12]}")
+        else:
+            files = build_release(snap, key, pub)
+            files["README.md"] = README.format(key=release.release_key)
+            write_release(files, repo)
+            verified = verify_release_dir(repo, [pub])  # independent check of what is on disk
+            steps.append(f"compiled and verified {len(verified.manifest.files)} artifacts")
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-q", "--allow-empty", "-m", f"Publish policy release {release.release_key}\n\n"
+                 f"snapshot {release.snapshot_hash}")
+            _git(repo, "tag", "-a", tag, "-m", f"UESH release {release.release_key}")
+            commit = _tag_commit(repo, tag)
+            steps.append(f"committed {commit[:12] if commit else '?'} and tagged {tag}")
+            if settings.registry_remote:
+                _git(repo, "push", settings.registry_remote, "main", tag)
+                steps.append(f"pushed to configured remote")
+
+        manifest_text = (repo / "manifest.json").read_bytes().decode().replace("\r\n", "\n")
+        for prev in db.execute(select(Release).where(Release.state == "published")).scalars():
+            prev.state = "superseded"
+        release.state, release.git_commit, release.git_tag = "published", commit, tag
+        release.manifest_sha256, release.published_at, release.last_error = sha256_text(manifest_text), utcnow(), ""
+        job.state, job.lease_until, job.last_error, job.log = "succeeded", None, "", steps
+        audit.record(db, action="release.published", entity_type="release", entity_id=release.release_key,
+                     details={"commit": commit, "manifest_sha256": release.manifest_sha256, "job": str(job.id)})
+        db.commit()
+    except (ReleaseError, RuntimeError, subprocess.SubprocessError, OSError, ValueError) as exc:
+        db.rollback()
+        job = db.get(PublishJob, job.id)
+        release = db.get(Release, job.release_id)
+        message = str(exc)
+        if isinstance(exc, subprocess.CalledProcessError):
+            message = f"git {exc.cmd[-1] if exc.cmd else ''} failed: {(exc.stderr or '')[:300]}"
+        steps.append(f"attempt {job.attempts} failed: {message}")
+        job.last_error, job.log, job.lease_until = message[:2000], steps, None
+        if job.attempts >= job.max_attempts:
+            job.state, release.state, release.last_error = "failed", "failed", message[:2000]
+        else:
+            job.state = "queued"
+            job.next_attempt_at = utcnow() + timedelta(seconds=10 * 2 ** job.attempts)
+        audit.record(db, action="release.publish_failed", entity_type="release", entity_id=release.release_key,
+                     outcome="failed", details={"error": message[:500], "attempt": job.attempts})
+        db.commit()
+        log.warning("publish failed for %s: %s", release.release_key, message)
+
+
+def process_pending(factory: sessionmaker, settings: Settings, max_jobs: int = 10) -> int:
+    done = 0
+    while done < max_jobs:
+        with factory() as db:
+            job = _claim(db)
+            if job is None:
+                break
+            run_publish(db, settings, job)
+            done += 1
+    return done
+
+
+class Worker(threading.Thread):
+    def __init__(self, factory: sessionmaker, settings: Settings, interval: float = 2.0):
+        super().__init__(daemon=True, name="uesh-publish-worker")
+        self.factory, self.settings, self.interval = factory, settings, interval
+        self.stop_event = threading.Event()
+
+    def run(self) -> None:  # pragma: no cover - timing loop
+        while not self.stop_event.wait(self.interval):
+            try:
+                process_pending(self.factory, self.settings)
+            except Exception:
+                log.exception("publish worker iteration failed")

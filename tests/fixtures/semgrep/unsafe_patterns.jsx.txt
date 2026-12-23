@@ -1,0 +1,5 @@
+el.innerHTML = userInput;
+el.innerHTML = "<b>static</b>";
+const sessionToken = Math.random().toString(36);
+eval(code);
+function C({html}) { return <div dangerouslySetInnerHTML={{__html: html}} />; }

@@ -1,0 +1,2 @@
+- {key: security, name: Security implementation guides, description: Reviewed guides linked from security rules}
+- {key: owasp-reference, name: OWASP reference (imported), description: "Imported OWASP material (CC BY-SA 4.0, attribution tracked per document)"}

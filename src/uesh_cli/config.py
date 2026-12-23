@@ -1,0 +1,152 @@
+"""harness.yaml (tracked, non-sensitive project config) and harness.lock (pinned release)."""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from uesh_core.conditions import RISK_ORDER, normalize_path
+
+CONFIG_FILE = "harness.yaml"
+LOCK_FILE = "harness.lock"
+STATE_DIR = ".harness"
+
+
+class _M(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ProjectFacts(_M):
+    key: str = Field(pattern=r"^[a-z0-9][a-z0-9\-]{1,63}$")
+    type: str | None = None
+    languages: list[str] | None = None
+    frameworks: list[str] | None = None
+    database: str | None = None
+    multi_tenant: bool | None = None
+    risk_level: Literal["low", "medium", "high", "critical"] | None = None
+    has_auth: bool | None = None
+    has_payments: bool | None = None
+    handles_pii: bool | None = None
+    exposes_api: bool | None = None
+    has_ai_tools: bool | None = None
+
+    def context(self) -> dict[str, Any]:
+        """Condition context. Unset facts are omitted so conditions see them as UNKNOWN."""
+        return {k: v for k, v in self.model_dump(exclude={"key"}).items() if v is not None}
+
+
+class PolicyConfig(_M):
+    source: str
+    release: str | None = None
+    packs: list[str] = Field(default_factory=list)
+    disabled_rules: list[str] = Field(default_factory=list)
+    trusted_keys: list[str] = Field(default_factory=list, min_length=1)
+    agent: str = "security-agent"
+
+
+class TestSuite(_M):
+    runner: Literal["pytest"] = "pytest"
+    paths: list[str] = Field(min_length=1, max_length=50)
+    timeout_seconds: int = Field(default=300, ge=10, le=3600)
+
+    @field_validator("paths")
+    @classmethod
+    def _safe(cls, v: list[str]) -> list[str]:
+        out = []
+        for p in v:
+            n = normalize_path(p)
+            if n is None or n.startswith("-"):
+                raise ValueError(f"test path must be repository-relative and safe: {p!r}")
+            out.append(n)
+        return out
+
+
+class ScanConfig(_M):
+    exclude: list[str] = Field(default_factory=lambda: [
+        ".harness/**", ".git/**", "node_modules/**", ".venv/**", "venv/**", "dist/**", "build/**", "**/__pycache__/**",
+    ])
+    max_file_bytes: int = Field(default=1_000_000, ge=1000, le=20_000_000)
+    timeout_seconds: int = Field(default=300, ge=10, le=3600)
+
+
+class AgentConfig(_M):
+    adapters: list[Literal["codex", "claude-code", "cursor", "copilot"]] = Field(default_factory=lambda: ["codex"])
+    remote_model_allowed: bool = False
+    confirm_privileged_actions: bool = True
+
+
+class HarnessConfig(_M):
+    schema_version: Literal[1] = 1
+    project: ProjectFacts
+    policy: PolicyConfig
+    test_suites: dict[str, TestSuite] = Field(default_factory=dict)
+    scan: ScanConfig = Field(default_factory=ScanConfig)
+    tools: dict[Literal["gitleaks", "semgrep", "bandit", "python"], str] = Field(default_factory=dict)
+    agent: AgentConfig = Field(default_factory=AgentConfig)
+
+
+class Lock(_M):
+    schema_version: Literal[1] = 1
+    release_key: str
+    manifest_sha256: str
+    snapshot_hash: str
+    key_fingerprint: str
+    git_commit: str | None = None
+    synced_at: datetime
+    adapters: dict[str, str] = Field(default_factory=dict)  # managed file path -> sha256 of managed content
+
+
+def find_root(start: Path) -> Path:
+    for p in [start, *start.parents]:
+        if (p / CONFIG_FILE).is_file():
+            return p
+    raise FileNotFoundError(f"no {CONFIG_FILE} found in {start} or its parents; run `harness init`")
+
+
+def load_config(root: Path) -> HarnessConfig:
+    with open(root / CONFIG_FILE, encoding="utf-8") as fh:
+        data = yaml.safe_load(fh) or {}
+    return HarnessConfig.model_validate(data)
+
+
+def save_config(root: Path, cfg: HarnessConfig) -> None:
+    data = cfg.model_dump(mode="json", exclude_none=True)
+    atomic_write(root / CONFIG_FILE, yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
+
+
+def load_lock(root: Path) -> Lock | None:
+    p = root / LOCK_FILE
+    return Lock.model_validate(json.loads(p.read_text(encoding="utf-8"))) if p.exists() else None
+
+
+def save_lock(root: Path, lock: Lock) -> None:
+    atomic_write(root / LOCK_FILE, json.dumps(lock.model_dump(mode="json"), indent=2, sort_keys=True) + "\n")
+
+
+def atomic_write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def state_dir(root: Path) -> Path:
+    d = root / STATE_DIR
+    d.mkdir(exist_ok=True)
+    gi = d / ".gitignore"
+    if not gi.exists():
+        gi.write_text("*\n", encoding="utf-8")  # everything local-only stays out of git
+    return d
+
+
+__all__ = ["HarnessConfig", "Lock", "find_root", "load_config", "save_config", "load_lock", "save_lock",
+           "state_dir", "RISK_ORDER", "atomic_write"]

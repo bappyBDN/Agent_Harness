@@ -1,0 +1,16 @@
+# local state and secrets
+var/
+.env
+.env.example
+.env.*
+*.pem
+.harness/
+# toolchains
+.venv/
+.tools/
+node_modules/
+apps/admin-web/dist/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+*.tsbuildinfo

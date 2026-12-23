@@ -1,0 +1,111 @@
+# UESH bundled Semgrep rules (original, Apache-2.0). Reviewed with the harness; run offline.
+# These detect common unsafe *patterns*; a clean result is not proof of safety.
+rules:
+  - id: uesh.python.sql-string-build
+    languages: [python]
+    severity: ERROR
+    message: SQL text is built with string formatting or concatenation. Pass values as bound parameters (SEC-INJ-001).
+    patterns:
+      - pattern-either:
+          - pattern: $CUR.$EXEC(f"...", ...)
+          - pattern: $CUR.$EXEC("..." % $X, ...)
+          - pattern: $CUR.$EXEC("...".format(...), ...)
+          - pattern: $CUR.$EXEC("..." + $X, ...)
+          - patterns:
+              - pattern-inside: |
+                  $Q = f"..."
+                  ...
+              - pattern: $CUR.$EXEC($Q, ...)
+          - patterns:
+              - pattern-inside: |
+                  $Q = "..." % $X
+                  ...
+              - pattern: $CUR.$EXEC($Q, ...)
+      - metavariable-regex:
+          metavariable: $EXEC
+          regex: ^(execute|executemany|executescript|raw|text)$
+
+  - id: uesh.python.subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: subprocess call with shell=True. Use an argument list with shell=False (SEC-INJ-002).
+    pattern: subprocess.$F(..., shell=True, ...)
+  - id: uesh.python.os-system
+    languages: [python]
+    severity: ERROR
+    message: os.system/os.popen run a shell. Use subprocess with an argument list (SEC-INJ-002).
+    pattern-either:
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+  - id: uesh.python.eval-exec
+    languages: [python]
+    severity: ERROR
+    message: Dynamic code execution on a non-constant value (SEC-INJ-003).
+    patterns:
+      - pattern-either:
+          - pattern: eval($X, ...)
+          - pattern: exec($X, ...)
+      - pattern-not: eval("...", ...)
+      - pattern-not: exec("...", ...)
+  - id: uesh.python.unsafe-yaml-load
+    languages: [python]
+    severity: ERROR
+    message: yaml.load without SafeLoader can construct arbitrary objects. Use yaml.safe_load (SEC-DESER-001).
+    pattern-either:
+      - patterns:
+          - pattern: yaml.load(...)
+          - pattern-not: yaml.load(..., Loader=yaml.SafeLoader, ...)
+          - pattern-not: yaml.load(..., Loader=SafeLoader, ...)
+          - pattern-not: yaml.load(..., Loader=yaml.CSafeLoader, ...)
+      - pattern: yaml.unsafe_load(...)
+  - id: uesh.python.pickle-load
+    languages: [python]
+    severity: ERROR
+    message: pickle deserialisation of data that may be untrusted is code execution (SEC-DESER-001).
+    pattern-either:
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - pattern: dill.loads(...)
+  - id: uesh.python.requests-verify-false
+    languages: [python]
+    severity: ERROR
+    message: TLS certificate verification disabled (SEC-TLS-001).
+    pattern-either:
+      - pattern: requests.$M(..., verify=False, ...)
+      - pattern: httpx.$M(..., verify=False, ...)
+      - pattern: ssl._create_unverified_context(...)
+  - id: uesh.python.debug-enabled
+    languages: [python]
+    severity: WARNING
+    message: Framework debug mode enabled in code (SEC-CONFIG-001). Drive it from configuration that defaults to off.
+    pattern-either:
+      - pattern: $APP.run(..., debug=True, ...)
+      - pattern: FastAPI(..., debug=True, ...)
+  - id: uesh.python.weak-hash
+    languages: [python]
+    severity: ERROR
+    message: MD5/SHA-1 are not acceptable for passwords or security decisions. Use Argon2id/scrypt/bcrypt/PBKDF2 (SEC-CRYPTO-001).
+    patterns:
+      - pattern-either:
+          - pattern: hashlib.md5(...)
+          - pattern: hashlib.sha1(...)
+          - pattern: hashlib.new("md5", ...)
+          - pattern: hashlib.new("sha1", ...)
+      - pattern-not: hashlib.md5(..., usedforsecurity=False, ...)
+      - pattern-not: hashlib.sha1(..., usedforsecurity=False, ...)
+  - id: uesh.python.insecure-random-token
+    languages: [python]
+    severity: WARNING
+    message: Secret-looking value generated with the non-cryptographic random module. Use the secrets module (SEC-CRYPTO-002).
+    patterns:
+      - pattern: $V = <... random.$F(...) ...>
+      - metavariable-regex:
+          metavariable: $V
+          regex: (?i).*(token|secret|password|passwd|nonce|otp|salt|reset|api_?key|session).*
+  - id: uesh.python.jwt-no-verify
+    languages: [python]
+    severity: ERROR
+    message: JWT decoded without signature verification (SEC-JWT-001).
+    pattern-either:
+      - pattern: 'jwt.decode(..., options={..., "verify_signature": False, ...}, ...)'
+      - pattern: jwt.decode(..., verify=False, ...)

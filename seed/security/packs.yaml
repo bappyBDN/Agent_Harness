@@ -1,0 +1,21 @@
+- key: security-baseline
+  name: Security baseline (always applied)
+  layer: baseline
+  description: Mandatory rules applied to every project regardless of profile.
+  rules: [SEC-SECRET-001, SEC-INJ-001, SEC-INJ-002, SEC-INJ-003, SEC-DESER-001, SEC-XXE-001, SEC-TLS-001,
+          SEC-CONFIG-001, SEC-CRYPTO-002, SEC-LOG-001, SEC-DEP-001]
+- key: security-web-api
+  name: Web and API security
+  layer: domain
+  description: Authentication, authorisation, browser and outbound-request rules for services and web apps.
+  rules: [SEC-AUTHZ-001, SEC-SSRF-001, SEC-CRYPTO-001, SEC-JWT-001, SEC-XSS-001]
+- key: security-saas
+  name: Multi-tenant SaaS
+  layer: domain
+  description: Tenant isolation requirements for multi-tenant systems.
+  rules: [SEC-TENANT-001]
+- key: security-ai
+  name: AI agents and RAG
+  layer: domain
+  description: Controls for projects that use LLM agents, tools or retrieval.
+  rules: [SEC-AGENT-001]

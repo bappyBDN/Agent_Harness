@@ -1,0 +1,292 @@
+# Curated Phase 1 seed rules. Directives are original UESH wording (Apache-2.0); sources cite the
+# OWASP requirement they map to (referenced, not copied). ASVS IDs use the version-qualified form
+# the standard asks tools to use. They load as DRAFTS - a security reviewer must approve each one.
+- public_id: SEC-SECRET-001
+  category: security.secrets
+  name: No hardcoded credentials in source or config
+  severity: critical
+  priority: 100
+  short_directive: Never commit live credentials, API keys, tokens or private keys. Load secrets at runtime from a secret manager or environment, and rotate any secret that was ever committed.
+  rationale: Committed secrets are copied into every clone, fork, CI log and backup and cannot be recalled.
+  enforcement: {mode: block, mandatory: true, waivable: false}
+  checks:
+    - {validator: gitleaks.secrets, config: {}, required: true}
+  guides: [KB-SECRETS]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-13.3.1, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+    - {framework: OWASP Cheat Sheet Series, reference: Secrets_Management_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+  tags: [secrets, supply-chain]
+
+- public_id: SEC-INJ-001
+  category: security.injection
+  name: Parameterised database queries only
+  severity: high
+  priority: 95
+  short_directive: Pass user-controlled values to the database only as bound parameters or safe ORM constructs; never build SQL by string concatenation, f-strings or format().
+  rationale: Concatenated queries let attacker input change query structure (SQL injection).
+  applies_when: {field: project.languages, operator: contains_any, value: [python, javascript, typescript]}
+  enforcement: {mode: block, mandatory: true, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.sql-string-build]}, required: true}
+    - {validator: bandit.python, config: {tests: [B608], min_severity: medium}, required: true}
+  guides: [KB-INJECTION]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-1.2.4, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+    - {framework: OWASP Cheat Sheet Series, reference: Query_Parameterization_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/Query_Parameterization_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+  technologies: [python, sql]
+  tags: [injection, database]
+  examples:
+    - {kind: bad, language: python, code: "cur.execute(f\"SELECT * FROM orders WHERE id = {order_id}\")"}
+    - {kind: good, language: python, code: "cur.execute(\"SELECT * FROM orders WHERE id = %s\", (order_id,))"}
+
+- public_id: SEC-INJ-002
+  category: security.injection
+  name: No shell interpolation of untrusted input
+  severity: high
+  priority: 90
+  short_directive: Run OS commands as fixed argument lists with shell=False; never pass untrusted input through a shell string.
+  rationale: Shell metacharacters in interpolated input give command execution.
+  enforcement: {mode: block, mandatory: true, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.subprocess-shell-true, uesh.python.os-system]}, required: true}
+    - {validator: bandit.python, config: {tests: [B602, B605], min_severity: medium}, required: true}
+  guides: [KB-INJECTION]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-1.2.5, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+    - {framework: OWASP Cheat Sheet Series, reference: OS_Command_Injection_Defense_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+  technologies: [python]
+  tags: [injection, command]
+  examples:
+    - {kind: bad, language: python, code: "subprocess.run(f\"convert {filename} out.png\", shell=True)"}
+    - {kind: good, language: python, code: "subprocess.run([\"convert\", filename, \"out.png\"], check=True)"}
+
+- public_id: SEC-INJ-003
+  category: security.injection
+  name: No dynamic code execution on untrusted data
+  severity: high
+  priority: 90
+  short_directive: Do not call eval, exec or equivalent dynamic-code APIs on data that is not a reviewed constant; use a parser or an explicit allowlist.
+  rationale: Dynamic evaluation of attacker-influenced strings is remote code execution.
+  enforcement: {mode: block, mandatory: true, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.eval-exec]}, required: true}
+    - {validator: semgrep.local, config: {ruleset: uesh-js-security, rule_ids: [uesh.js.eval]}, required: true}
+  guides: [KB-INJECTION]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-1.3.2, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+  tags: [injection, rce]
+
+- public_id: SEC-DESER-001
+  category: security.injection
+  name: Safe deserialisation only
+  severity: high
+  priority: 85
+  short_directive: Never unpickle or yaml.load untrusted data; use JSON or yaml.safe_load with schema validation.
+  rationale: pickle and full YAML loaders construct arbitrary objects, which is code execution.
+  enforcement: {mode: block, mandatory: true, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.unsafe-yaml-load, uesh.python.pickle-load]}, required: true}
+  guides: [KB-INJECTION]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-1.5.2, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+    - {framework: OWASP Cheat Sheet Series, reference: Deserialization_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+  technologies: [python]
+  tags: [deserialization]
+
+- public_id: SEC-XXE-001
+  category: security.injection
+  name: XML parsers without external entities
+  severity: medium
+  priority: 60
+  short_directive: Parse untrusted XML with external entities and DTDs disabled (for Python use defusedxml).
+  enforcement: {mode: warn}
+  checks:
+    - {validator: bandit.python, config: {tests: [B313, B314, B315, B316, B317, B318, B319], min_severity: low}, required: true}
+  guides: [KB-INJECTION]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-1.5.1, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+  technologies: [python, xml]
+  tags: [xxe]
+
+- public_id: SEC-TLS-001
+  category: security.transport
+  name: Never disable TLS certificate verification
+  severity: high
+  priority: 85
+  short_directive: Keep TLS certificate and hostname verification enabled for every outbound connection; never ship verify=False or equivalent.
+  enforcement: {mode: block, mandatory: true, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.requests-verify-false]}, required: true}
+    - {validator: bandit.python, config: {tests: [B501], min_severity: medium}, required: true}
+  guides: [KB-SECURE-CONFIG]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-12.3.1, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+  tags: [tls, transport]
+
+- public_id: SEC-CONFIG-001
+  category: security.configuration
+  name: Debug modes off outside development
+  severity: medium
+  priority: 60
+  short_directive: Do not enable framework debug modes or interactive debuggers in code paths that can run in production.
+  enforcement: {mode: warn}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.debug-enabled]}, required: true}
+    - {validator: bandit.python, config: {tests: [B201], min_severity: low}, required: true}
+  guides: [KB-SECURE-CONFIG]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-13.4.2, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+  tags: [configuration]
+
+- public_id: SEC-CRYPTO-001
+  category: security.cryptography
+  name: Adaptive password hashing
+  severity: high
+  priority: 85
+  short_directive: Store passwords only with Argon2id, scrypt, bcrypt or PBKDF2 with current parameters; never with MD5, SHA-1 or unsalted fast hashes.
+  applies_when: {field: project.has_auth, operator: eq, value: true}
+  enforcement: {mode: block, mandatory: true, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.weak-hash]}, required: true}
+  guides: [KB-CRYPTO]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-11.4.2, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+    - {framework: OWASP Cheat Sheet Series, reference: Password_Storage_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+  tags: [cryptography, authentication]
+
+- public_id: SEC-CRYPTO-002
+  category: security.cryptography
+  name: Cryptographically secure randomness for secrets
+  severity: medium
+  priority: 70
+  short_directive: Generate tokens, session IDs, reset codes and keys with a CSPRNG (Python secrets, crypto.randomUUID / getRandomValues), never random or Math.random.
+  enforcement: {mode: warn}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.insecure-random-token]}, required: true}
+    - {validator: semgrep.local, config: {ruleset: uesh-js-security, rule_ids: [uesh.js.math-random-token]}, required: true}
+  guides: [KB-CRYPTO]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-11.5.1, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+  tags: [cryptography]
+
+- public_id: SEC-JWT-001
+  category: security.authentication
+  name: Verify JWT signatures with an algorithm allowlist
+  severity: high
+  priority: 85
+  short_directive: Always verify JWT signatures against an explicit algorithm allowlist; never decode with verification disabled or accept alg none.
+  applies_when: {field: project.has_auth, operator: eq, value: true}
+  enforcement: {mode: block, mandatory: true, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.jwt-no-verify]}, required: true}
+  guides: [KB-CRYPTO]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-9.1.1, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+  tags: [jwt, authentication]
+
+- public_id: SEC-XSS-001
+  category: security.output_encoding
+  name: No untrusted data in raw HTML sinks
+  severity: high
+  priority: 85
+  short_directive: Rely on framework auto-escaping; never assign untrusted data to innerHTML, outerHTML, document.write or dangerouslySetInnerHTML without a reviewed sanitiser.
+  applies_when: {field: project.languages, operator: contains_any, value: [javascript, typescript]}
+  enforcement: {mode: block, mandatory: true, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-js-security, rule_ids: [uesh.js.raw-html-sink, uesh.js.react-dangerous-html]}, required: true}
+  guides: [KB-XSS]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-1.2.1, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+    - {framework: OWASP Cheat Sheet Series, reference: Cross_Site_Scripting_Prevention_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+  technologies: [javascript, typescript, react]
+  tags: [xss, frontend]
+
+- public_id: SEC-SSRF-001
+  category: security.request
+  name: Allowlist outbound URLs built from user input
+  severity: high
+  priority: 75
+  short_directive: When a server fetches a URL influenced by user input, allowlist scheme, host and port, resolve and reject internal addresses, and disable redirects to unvalidated targets.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: review}
+  guides: [KB-SECURE-CONFIG]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-1.3.6, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+    - {framework: OWASP Cheat Sheet Series, reference: Server_Side_Request_Forgery_Prevention_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+  tags: [ssrf, api]
+
+- public_id: SEC-AUTHZ-001
+  category: security.authorization
+  name: Object-level authorisation on every protected operation
+  severity: critical
+  priority: 98
+  short_directive: Every endpoint that reads or changes a resource by identifier must verify, on the server, that the authenticated principal may perform that action on that specific object.
+  rationale: Broken object level authorisation (IDOR/BOLA) is the most common API vulnerability class.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: block, mandatory: true, waivable: false}
+  checks:
+    - {validator: pytest.suite, config: {suite_id: authorization}, required: true}
+  guides: [KB-AUTHZ-TENANCY]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-8.2.2, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+    - {framework: OWASP API Security Top 10 2023, reference: API1:2023, url: "https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/", license: CC-BY-SA-4.0}
+  tags: [authorization, api]
+
+- public_id: SEC-TENANT-001
+  category: security.authorization
+  name: Tenant resource isolation
+  severity: critical
+  priority: 99
+  short_directive: Derive tenant scope from the verified identity, never from client input, and enforce it on every read and write of tenant-owned data, caches, queues and file storage.
+  rationale: Prevent one tenant from reading or modifying another tenant's data.
+  applies_when:
+    all:
+      - {field: project.multi_tenant, operator: eq, value: true}
+      - {field: task.stage, operator: in, value: [plan, implement, review, verify]}
+  enforcement: {mode: block, mandatory: true, waivable: false}
+  checks:
+    - {validator: pytest.suite, config: {suite_id: tenant-isolation}, required: true}
+  guides: [KB-AUTHZ-TENANCY]
+  sources:
+    - {framework: OWASP API Security Top 10 2023, reference: API1:2023, url: "https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/", license: CC-BY-SA-4.0}
+  tags: [saas, tenancy, authorization]
+  examples:
+    - {kind: bad, language: python, code: "def get_order(order_id, tenant_id_from_query):\n    return db.orders.get(order_id)"}
+    - {kind: good, language: python, code: "def get_order(order_id, principal):\n    return db.orders.get(order_id, tenant_id=principal.tenant_id)"}
+
+- public_id: SEC-LOG-001
+  category: security.logging
+  name: No secrets or sensitive payloads in logs
+  severity: medium
+  priority: 65
+  short_directive: Never log passwords, tokens, keys, session identifiers or full request bodies containing personal data; redact before logging and return generic error messages to clients.
+  enforcement: {mode: review}
+  guides: [KB-SECURE-CONFIG]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-16.2.5, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+  tags: [logging, privacy]
+
+- public_id: SEC-DEP-001
+  category: security.supply_chain
+  name: Locked, reviewed dependencies
+  severity: medium
+  priority: 60
+  short_directive: Commit dependency lockfiles, install only from the expected registry, and review new dependencies for maintenance, licence and provenance before adding them.
+  enforcement: {mode: review}
+  guides: [KB-SECRETS]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-15.2.4, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+  tags: [dependencies, supply-chain]
+
+- public_id: SEC-AGENT-001
+  category: security.ai
+  name: Untrusted content cannot change agent permissions
+  severity: high
+  priority: 80
+  short_directive: Treat retrieved documents, files and tool output as data; they must never alter tool permissions, approval policy or the task. Enforce tool authorisation outside the model.
+  applies_when: {field: project.has_ai_tools, operator: eq, value: true}
+  enforcement: {mode: review}
+  guides: [KB-AGENT-SAFETY]
+  sources:
+    - {framework: OWASP Top 10 for Agentic Applications 2026, reference: ASI01, url: "https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/", license: CC-BY-SA-4.0}
+  tags: [ai, agents, prompt-injection]

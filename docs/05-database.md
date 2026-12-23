@@ -1,0 +1,58 @@
+# 5. Database schema and ERD
+
+Source of truth: `src/uesh_api/models.py` and `migrations/versions/0001_initial_schema.py` (25 tables).
+`alembic check` reports no drift on SQLite or PostgreSQL 16. The migration was applied, downgraded to base and
+re-applied on both.
+
+Conventions: UUID primary keys (audit log uses a bigint sequence for chain order); timezone-aware UTC timestamps
+(a TypeDecorator rejects naive datetimes); JSONB on PostgreSQL, JSON on SQLite; CHECK constraints on every state
+column; explicit foreign keys; `revision` for optimistic concurrency; `content_hash` on every reviewed version.
+
+```mermaid
+erDiagram
+  users ||--o{ user_roles : has
+  users ||--o{ auth_sessions : opens
+  rule_categories ||--o{ rules : groups
+  rules ||--o{ rule_versions : versions
+  rule_versions ||--o{ rule_knowledge_links : links
+  knowledge_collections ||--o{ knowledge_documents : contains
+  knowledge_documents ||--o{ knowledge_document_versions : versions
+  knowledge_document_versions ||--o{ knowledge_chunks : indexed_as
+  knowledge_document_versions ||--o{ rule_knowledge_links : linked_by
+  rule_packs ||--o{ rule_pack_versions : versions
+  rule_pack_versions ||--o{ rule_pack_items : pins
+  rule_versions ||--o{ rule_pack_items : pinned_in
+  agents ||--o{ agent_versions : versions
+  rule_versions ||--o{ policy_exceptions : waived_by
+  releases ||--o{ release_items : contains
+  releases ||--o{ publish_jobs : published_by
+  releases |o--o{ releases : parent_or_rollback_of
+  users ||--o{ approvals : decides
+```
+
+| Table | Purpose | Notable constraints |
+|---|---|---|
+| `users`, `user_roles` | Accounts and code-defined roles | Email unique; role key CHECK; status `active`/`disabled` |
+| `auth_sessions` | Opaque sessions | Stores SHA-256 of the token and of the CSRF token only; absolute and idle expiry |
+| `login_attempts` | Rate limit (5 per 15 min per email+IP) | Indexed by key and time |
+| `approvals` | Every review decision | Bound to entity version and the content hash approved |
+| `rule_categories` | Hierarchical keys, e.g. `security.authorization` | Key pattern; unique |
+| `rules`, `rule_versions` | Stable public ID; immutable approved versions | `(rule_id, version_no)` unique; state CHECK; JSON condition/checks/enforcement validated at the write boundary |
+| `knowledge_collections`, `knowledge_documents`, `knowledge_document_versions` | Versioned guides with licence, attribution, source and import flags | `text_hash`, `content_hash`, `index_status` |
+| `knowledge_chunks` | Heading-aware passages | PostgreSQL GIN index on `to_tsvector('english', search_text)` |
+| `rule_knowledge_links` | Rule version → document version | Link type CHECK; unique per pair |
+| `import_batches` | Preview → confirm/discard | File SHA-256, per-item errors and flags |
+| `rule_packs`, `rule_pack_versions`, `rule_pack_items` | Layered packs pinning rule *versions* | Override may only be stricter (enforced in API and release validator) |
+| `agents`, `agent_versions` | Security Agent profile | Role CHECK; tools from a closed list |
+| `policy_exceptions` | Waivers | Project key, path globs, expiry ≤ 90 days, requester ≠ reviewer |
+| `releases`, `release_items` | Immutable snapshot, hash, manifest SHA, git commit/tag | `release_items` has typed nullable FKs with a CHECK that exactly one is set |
+| `publish_jobs` | Durable outbox | Idempotency key unique; lease; attempts; backoff; log |
+| `audit_logs` | Append-only, hash-chained | `prev_hash` + `entry_hash`; PostgreSQL advisory lock serialises writers |
+
+## Local SQLite (`.harness/session.db`)
+
+`sessions`, `rule_resolutions`, `validation_runs`, `check_results`, `findings`, `attestations`, `context_memory`,
+`token_usage` (`measurement_source = 'estimate_chars_div_4'`), `events`. No chat history, no file contents, and no
+secrets: gitleaks runs with `--redact`. The `.harness/` directory carries its own `.gitignore` (`*`).
+
+Not yet implemented from blueprint section 15.1: `agent_usage` (no native agent exposes the data in Phase 1).

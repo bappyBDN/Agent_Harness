@@ -1,0 +1,4475 @@
+{
+ "components": {
+  "schemas": {
+   "AgentCreateIn": {
+    "additionalProperties": false,
+    "properties": {
+     "allowed_tools": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Allowed Tools",
+      "type": "array"
+     },
+     "change_reason": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Change Reason",
+      "type": "string"
+     },
+     "collection_keys": {
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 50,
+      "title": "Collection Keys",
+      "type": "array"
+     },
+     "instructions": {
+      "maxLength": 20000,
+      "minLength": 20,
+      "title": "Instructions",
+      "type": "string"
+     },
+     "key": {
+      "pattern": "^[a-z0-9][a-z0-9\\-]{1,63}$",
+      "title": "Key",
+      "type": "string"
+     },
+     "model_policy": {
+      "additionalProperties": true,
+      "title": "Model Policy",
+      "type": "object"
+     },
+     "name": {
+      "maxLength": 200,
+      "minLength": 2,
+      "title": "Name",
+      "type": "string"
+     },
+     "pack_keys": {
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 50,
+      "title": "Pack Keys",
+      "type": "array"
+     },
+     "review_stages": {
+      "items": {
+       "enum": [
+        "plan",
+        "implement",
+        "review",
+        "verify"
+       ],
+       "type": "string"
+      },
+      "title": "Review Stages",
+      "type": "array"
+     },
+     "role": {
+      "default": "security",
+      "enum": [
+       "security",
+       "system_design",
+       "database",
+       "backend",
+       "frontend",
+       "ai_rag"
+      ],
+      "title": "Role",
+      "type": "string"
+     },
+     "token_budget": {
+      "additionalProperties": true,
+      "title": "Token Budget",
+      "type": "object"
+     }
+    },
+    "required": [
+     "instructions",
+     "key",
+     "name"
+    ],
+    "title": "AgentCreateIn",
+    "type": "object"
+   },
+   "AgentPatchIn": {
+    "additionalProperties": false,
+    "properties": {
+     "allowed_tools": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Allowed Tools",
+      "type": "array"
+     },
+     "change_reason": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Change Reason",
+      "type": "string"
+     },
+     "collection_keys": {
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 50,
+      "title": "Collection Keys",
+      "type": "array"
+     },
+     "instructions": {
+      "maxLength": 20000,
+      "minLength": 20,
+      "title": "Instructions",
+      "type": "string"
+     },
+     "model_policy": {
+      "additionalProperties": true,
+      "title": "Model Policy",
+      "type": "object"
+     },
+     "pack_keys": {
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 50,
+      "title": "Pack Keys",
+      "type": "array"
+     },
+     "review_stages": {
+      "items": {
+       "enum": [
+        "plan",
+        "implement",
+        "review",
+        "verify"
+       ],
+       "type": "string"
+      },
+      "title": "Review Stages",
+      "type": "array"
+     },
+     "revision": {
+      "title": "Revision",
+      "type": "integer"
+     },
+     "token_budget": {
+      "additionalProperties": true,
+      "title": "Token Budget",
+      "type": "object"
+     }
+    },
+    "required": [
+     "instructions",
+     "revision"
+    ],
+    "title": "AgentPatchIn",
+    "type": "object"
+   },
+   "Body_create_import_api_v1_imports_post": {
+    "properties": {
+     "collection": {
+      "default": "security",
+      "title": "Collection",
+      "type": "string"
+     },
+     "file": {
+      "format": "binary",
+      "title": "File",
+      "type": "string"
+     },
+     "kind": {
+      "default": "documents",
+      "enum": [
+       "documents",
+       "rules"
+      ],
+      "title": "Kind",
+      "type": "string"
+     }
+    },
+    "required": [
+     "file"
+    ],
+    "title": "Body_create_import_api_v1_imports_post",
+    "type": "object"
+   },
+   "CandidateIn": {
+    "additionalProperties": false,
+    "properties": {
+     "notes": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Notes",
+      "type": "string"
+     }
+    },
+    "title": "CandidateIn",
+    "type": "object"
+   },
+   "CategoryIn": {
+    "additionalProperties": false,
+    "properties": {
+     "description": {
+      "default": "",
+      "maxLength": 1000,
+      "title": "Description",
+      "type": "string"
+     },
+     "key": {
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){0,3}$",
+      "title": "Key",
+      "type": "string"
+     },
+     "name": {
+      "maxLength": 120,
+      "minLength": 2,
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "key",
+     "name"
+    ],
+    "title": "CategoryIn",
+    "type": "object"
+   },
+   "CollectionIn": {
+    "additionalProperties": false,
+    "properties": {
+     "access_scope": {
+      "default": "internal",
+      "enum": [
+       "internal",
+       "restricted"
+      ],
+      "title": "Access Scope",
+      "type": "string"
+     },
+     "description": {
+      "default": "",
+      "maxLength": 1000,
+      "title": "Description",
+      "type": "string"
+     },
+     "key": {
+      "pattern": "^[a-z0-9][a-z0-9\\-]{1,63}$",
+      "title": "Key",
+      "type": "string"
+     },
+     "name": {
+      "maxLength": 120,
+      "minLength": 2,
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "key",
+     "name"
+    ],
+    "title": "CollectionIn",
+    "type": "object"
+   },
+   "ConditionIn": {
+    "additionalProperties": false,
+    "properties": {
+     "condition": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Condition"
+     }
+    },
+    "required": [
+     "condition"
+    ],
+    "title": "ConditionIn",
+    "type": "object"
+   },
+   "ConfirmIn": {
+    "additionalProperties": false,
+    "properties": {
+     "skip": {
+      "items": {
+       "type": "integer"
+      },
+      "title": "Skip",
+      "type": "array"
+     }
+    },
+    "title": "ConfirmIn",
+    "type": "object"
+   },
+   "DocCreateIn": {
+    "additionalProperties": false,
+    "properties": {
+     "attribution": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Attribution",
+      "type": "string"
+     },
+     "change_reason": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Change Reason",
+      "type": "string"
+     },
+     "collection": {
+      "title": "Collection",
+      "type": "string"
+     },
+     "confidentiality": {
+      "default": "internal",
+      "enum": [
+       "public",
+       "internal",
+       "restricted"
+      ],
+      "title": "Confidentiality",
+      "type": "string"
+     },
+     "content": {
+      "maxLength": 500000,
+      "minLength": 1,
+      "title": "Content",
+      "type": "string"
+     },
+     "license": {
+      "maxLength": 80,
+      "minLength": 2,
+      "title": "License",
+      "type": "string"
+     },
+     "public_id": {
+      "title": "Public Id",
+      "type": "string"
+     },
+     "source_commit": {
+      "default": "",
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{0,64}$",
+      "title": "Source Commit",
+      "type": "string"
+     },
+     "source_path": {
+      "default": "",
+      "maxLength": 500,
+      "title": "Source Path",
+      "type": "string"
+     },
+     "source_url": {
+      "default": "",
+      "maxLength": 500,
+      "pattern": "^(https://.*)?$",
+      "title": "Source Url",
+      "type": "string"
+     },
+     "tags": {
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 30,
+      "title": "Tags",
+      "type": "array"
+     },
+     "title": {
+      "maxLength": 300,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "title",
+     "content",
+     "license",
+     "public_id",
+     "collection"
+    ],
+    "title": "DocCreateIn",
+    "type": "object"
+   },
+   "DocPatchIn": {
+    "additionalProperties": false,
+    "properties": {
+     "attribution": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Attribution",
+      "type": "string"
+     },
+     "change_reason": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Change Reason",
+      "type": "string"
+     },
+     "confidentiality": {
+      "default": "internal",
+      "enum": [
+       "public",
+       "internal",
+       "restricted"
+      ],
+      "title": "Confidentiality",
+      "type": "string"
+     },
+     "content": {
+      "maxLength": 500000,
+      "minLength": 1,
+      "title": "Content",
+      "type": "string"
+     },
+     "license": {
+      "maxLength": 80,
+      "minLength": 2,
+      "title": "License",
+      "type": "string"
+     },
+     "revision": {
+      "title": "Revision",
+      "type": "integer"
+     },
+     "source_commit": {
+      "default": "",
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{0,64}$",
+      "title": "Source Commit",
+      "type": "string"
+     },
+     "source_path": {
+      "default": "",
+      "maxLength": 500,
+      "title": "Source Path",
+      "type": "string"
+     },
+     "source_url": {
+      "default": "",
+      "maxLength": 500,
+      "pattern": "^(https://.*)?$",
+      "title": "Source Url",
+      "type": "string"
+     },
+     "tags": {
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 30,
+      "title": "Tags",
+      "type": "array"
+     },
+     "title": {
+      "maxLength": 300,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "title",
+     "content",
+     "license",
+     "revision"
+    ],
+    "title": "DocPatchIn",
+    "type": "object"
+   },
+   "EvaluateIn": {
+    "additionalProperties": false,
+    "properties": {
+     "condition": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Condition"
+     },
+     "context": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Context"
+     },
+     "sample": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sample"
+     }
+    },
+    "required": [
+     "condition"
+    ],
+    "title": "EvaluateIn",
+    "type": "object"
+   },
+   "ExceptionIn": {
+    "additionalProperties": false,
+    "properties": {
+     "expires_in_days": {
+      "maximum": 90.0,
+      "minimum": 1.0,
+      "title": "Expires In Days",
+      "type": "integer"
+     },
+     "path_globs": {
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Path Globs",
+      "type": "array"
+     },
+     "project_key": {
+      "pattern": "^[a-z0-9][a-z0-9\\-]{1,63}$",
+      "title": "Project Key",
+      "type": "string"
+     },
+     "reason": {
+      "maxLength": 2000,
+      "minLength": 10,
+      "title": "Reason",
+      "type": "string"
+     },
+     "rule_id": {
+      "title": "Rule Id",
+      "type": "string"
+     },
+     "rule_version": {
+      "minimum": 1.0,
+      "title": "Rule Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "rule_id",
+     "rule_version",
+     "project_key",
+     "reason",
+     "expires_in_days"
+    ],
+    "title": "ExceptionIn",
+    "type": "object"
+   },
+   "ExceptionReviewIn": {
+    "additionalProperties": false,
+    "properties": {
+     "decision": {
+      "enum": [
+       "approved",
+       "rejected"
+      ],
+      "title": "Decision",
+      "type": "string"
+     },
+     "note": {
+      "maxLength": 2000,
+      "minLength": 3,
+      "title": "Note",
+      "type": "string"
+     }
+    },
+    "required": [
+     "decision",
+     "note"
+    ],
+    "title": "ExceptionReviewIn",
+    "type": "object"
+   },
+   "HTTPValidationError": {
+    "properties": {
+     "detail": {
+      "items": {
+       "$ref": "#/components/schemas/ValidationError"
+      },
+      "title": "Detail",
+      "type": "array"
+     }
+    },
+    "title": "HTTPValidationError",
+    "type": "object"
+   },
+   "LinkIn": {
+    "additionalProperties": false,
+    "properties": {
+     "document_version_id": {
+      "title": "Document Version Id",
+      "type": "string"
+     },
+     "link_type": {
+      "default": "implementation_guide",
+      "enum": [
+       "implementation_guide",
+       "reference",
+       "example",
+       "test_guide"
+      ],
+      "title": "Link Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "document_version_id"
+    ],
+    "title": "LinkIn",
+    "type": "object"
+   },
+   "LoginIn": {
+    "additionalProperties": false,
+    "properties": {
+     "email": {
+      "maxLength": 254,
+      "minLength": 3,
+      "title": "Email",
+      "type": "string"
+     },
+     "password": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Password",
+      "type": "string"
+     }
+    },
+    "required": [
+     "email",
+     "password"
+    ],
+    "title": "LoginIn",
+    "type": "object"
+   },
+   "PackCreateIn": {
+    "additionalProperties": false,
+    "properties": {
+     "description": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Description",
+      "type": "string"
+     },
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/PackItemIn"
+      },
+      "maxItems": 500,
+      "title": "Items",
+      "type": "array"
+     },
+     "key": {
+      "pattern": "^[a-z0-9][a-z0-9\\-]{1,63}$",
+      "title": "Key",
+      "type": "string"
+     },
+     "layer": {
+      "default": "domain",
+      "enum": [
+       "baseline",
+       "risk",
+       "domain",
+       "profile",
+       "stack",
+       "project"
+      ],
+      "title": "Layer",
+      "type": "string"
+     },
+     "name": {
+      "maxLength": 200,
+      "minLength": 2,
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "key",
+     "name"
+    ],
+    "title": "PackCreateIn",
+    "type": "object"
+   },
+   "PackItemIn": {
+    "additionalProperties": false,
+    "properties": {
+     "enforcement_override": {
+      "anyOf": [
+       {
+        "enum": [
+         "block",
+         "warn",
+         "review"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Enforcement Override"
+     },
+     "rule_id": {
+      "title": "Rule Id",
+      "type": "string"
+     },
+     "version": {
+      "minimum": 1.0,
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "rule_id",
+     "version"
+    ],
+    "title": "PackItemIn",
+    "type": "object"
+   },
+   "PackPatchIn": {
+    "additionalProperties": false,
+    "properties": {
+     "change_reason": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Change Reason",
+      "type": "string"
+     },
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/PackItemIn"
+      },
+      "maxItems": 500,
+      "title": "Items",
+      "type": "array"
+     },
+     "revision": {
+      "title": "Revision",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "revision",
+     "items"
+    ],
+    "title": "PackPatchIn",
+    "type": "object"
+   },
+   "PasswordChangeIn": {
+    "additionalProperties": false,
+    "properties": {
+     "current_password": {
+      "maxLength": 256,
+      "title": "Current Password",
+      "type": "string"
+     },
+     "new_password": {
+      "maxLength": 256,
+      "title": "New Password",
+      "type": "string"
+     }
+    },
+    "required": [
+     "current_password",
+     "new_password"
+    ],
+    "title": "PasswordChangeIn",
+    "type": "object"
+   },
+   "ReleaseReviewIn": {
+    "additionalProperties": false,
+    "properties": {
+     "decision": {
+      "enum": [
+       "approved",
+       "rejected"
+      ],
+      "title": "Decision",
+      "type": "string"
+     },
+     "note": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Note",
+      "type": "string"
+     },
+     "snapshot_hash": {
+      "title": "Snapshot Hash",
+      "type": "string"
+     }
+    },
+    "required": [
+     "decision",
+     "snapshot_hash"
+    ],
+    "title": "ReleaseReviewIn",
+    "type": "object"
+   },
+   "ReviewIn": {
+    "additionalProperties": false,
+    "properties": {
+     "content_hash": {
+      "title": "Content Hash",
+      "type": "string"
+     },
+     "decision": {
+      "enum": [
+       "approved",
+       "rejected"
+      ],
+      "title": "Decision",
+      "type": "string"
+     },
+     "note": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Note",
+      "type": "string"
+     }
+    },
+    "required": [
+     "decision",
+     "content_hash"
+    ],
+    "title": "ReviewIn",
+    "type": "object"
+   },
+   "RuleCreateIn": {
+    "additionalProperties": false,
+    "properties": {
+     "category": {
+      "title": "Category",
+      "type": "string"
+     },
+     "change_reason": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Change Reason",
+      "type": "string"
+     },
+     "checks": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Checks",
+      "type": "array"
+     },
+     "condition": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Condition"
+     },
+     "enforcement": {
+      "additionalProperties": true,
+      "title": "Enforcement",
+      "type": "object"
+     },
+     "examples": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Examples",
+      "type": "array"
+     },
+     "guide_markdown": {
+      "default": "",
+      "maxLength": 60000,
+      "title": "Guide Markdown",
+      "type": "string"
+     },
+     "knowledge_links": {
+      "items": {
+       "$ref": "#/components/schemas/LinkIn"
+      },
+      "maxItems": 20,
+      "title": "Knowledge Links",
+      "type": "array"
+     },
+     "name": {
+      "maxLength": 200,
+      "minLength": 3,
+      "title": "Name",
+      "type": "string"
+     },
+     "priority": {
+      "default": 50,
+      "maximum": 100.0,
+      "minimum": 1.0,
+      "title": "Priority",
+      "type": "integer"
+     },
+     "public_id": {
+      "title": "Public Id",
+      "type": "string"
+     },
+     "rationale": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Rationale",
+      "type": "string"
+     },
+     "severity": {
+      "enum": [
+       "critical",
+       "high",
+       "medium",
+       "low"
+      ],
+      "title": "Severity",
+      "type": "string"
+     },
+     "short_directive": {
+      "maxLength": 600,
+      "minLength": 10,
+      "title": "Short Directive",
+      "type": "string"
+     },
+     "sources": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Sources",
+      "type": "array"
+     },
+     "tags": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Tags",
+      "type": "array"
+     },
+     "technologies": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Technologies",
+      "type": "array"
+     }
+    },
+    "required": [
+     "name",
+     "severity",
+     "short_directive",
+     "public_id",
+     "category"
+    ],
+    "title": "RuleCreateIn",
+    "type": "object"
+   },
+   "RulePatchIn": {
+    "additionalProperties": false,
+    "properties": {
+     "change_reason": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Change Reason",
+      "type": "string"
+     },
+     "checks": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Checks",
+      "type": "array"
+     },
+     "condition": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Condition"
+     },
+     "enforcement": {
+      "additionalProperties": true,
+      "title": "Enforcement",
+      "type": "object"
+     },
+     "examples": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Examples",
+      "type": "array"
+     },
+     "guide_markdown": {
+      "default": "",
+      "maxLength": 60000,
+      "title": "Guide Markdown",
+      "type": "string"
+     },
+     "knowledge_links": {
+      "items": {
+       "$ref": "#/components/schemas/LinkIn"
+      },
+      "maxItems": 20,
+      "title": "Knowledge Links",
+      "type": "array"
+     },
+     "name": {
+      "maxLength": 200,
+      "minLength": 3,
+      "title": "Name",
+      "type": "string"
+     },
+     "priority": {
+      "default": 50,
+      "maximum": 100.0,
+      "minimum": 1.0,
+      "title": "Priority",
+      "type": "integer"
+     },
+     "rationale": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Rationale",
+      "type": "string"
+     },
+     "revision": {
+      "title": "Revision",
+      "type": "integer"
+     },
+     "severity": {
+      "enum": [
+       "critical",
+       "high",
+       "medium",
+       "low"
+      ],
+      "title": "Severity",
+      "type": "string"
+     },
+     "short_directive": {
+      "maxLength": 600,
+      "minLength": 10,
+      "title": "Short Directive",
+      "type": "string"
+     },
+     "sources": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Sources",
+      "type": "array"
+     },
+     "tags": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Tags",
+      "type": "array"
+     },
+     "technologies": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Technologies",
+      "type": "array"
+     }
+    },
+    "required": [
+     "name",
+     "severity",
+     "short_directive",
+     "revision"
+    ],
+    "title": "RulePatchIn",
+    "type": "object"
+   },
+   "SearchIn": {
+    "additionalProperties": false,
+    "properties": {
+     "collection": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Collection"
+     },
+     "include_drafts": {
+      "default": false,
+      "title": "Include Drafts",
+      "type": "boolean"
+     },
+     "limit": {
+      "default": 20,
+      "maximum": 50.0,
+      "minimum": 1.0,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "q": {
+      "maxLength": 200,
+      "minLength": 2,
+      "title": "Q",
+      "type": "string"
+     }
+    },
+    "required": [
+     "q"
+    ],
+    "title": "SearchIn",
+    "type": "object"
+   },
+   "SubmitIn": {
+    "additionalProperties": false,
+    "properties": {
+     "revision": {
+      "title": "Revision",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "revision"
+    ],
+    "title": "SubmitIn",
+    "type": "object"
+   },
+   "UserCreateIn": {
+    "additionalProperties": false,
+    "properties": {
+     "display_name": {
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Display Name",
+      "type": "string"
+     },
+     "email": {
+      "maxLength": 254,
+      "minLength": 3,
+      "title": "Email",
+      "type": "string"
+     },
+     "password": {
+      "maxLength": 256,
+      "title": "Password",
+      "type": "string"
+     },
+     "roles": {
+      "items": {
+       "enum": [
+        "owner",
+        "rule_author",
+        "security_reviewer",
+        "release_manager",
+        "auditor"
+       ],
+       "type": "string"
+      },
+      "minItems": 1,
+      "title": "Roles",
+      "type": "array"
+     }
+    },
+    "required": [
+     "email",
+     "display_name",
+     "password",
+     "roles"
+    ],
+    "title": "UserCreateIn",
+    "type": "object"
+   },
+   "UserPatchIn": {
+    "additionalProperties": false,
+    "properties": {
+     "display_name": {
+      "anyOf": [
+       {
+        "maxLength": 120,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Display Name"
+     },
+     "roles": {
+      "anyOf": [
+       {
+        "items": {
+         "enum": [
+          "owner",
+          "rule_author",
+          "security_reviewer",
+          "release_manager",
+          "auditor"
+         ],
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Roles"
+     },
+     "status": {
+      "anyOf": [
+       {
+        "enum": [
+         "active",
+         "disabled"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Status"
+     }
+    },
+    "title": "UserPatchIn",
+    "type": "object"
+   },
+   "ValidationError": {
+    "properties": {
+     "ctx": {
+      "title": "Context",
+      "type": "object"
+     },
+     "input": {
+      "title": "Input"
+     },
+     "loc": {
+      "items": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "integer"
+        }
+       ]
+      },
+      "title": "Location",
+      "type": "array"
+     },
+     "msg": {
+      "title": "Message",
+      "type": "string"
+     },
+     "type": {
+      "title": "Error Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "loc",
+     "msg",
+     "type"
+    ],
+    "title": "ValidationError",
+    "type": "object"
+   },
+   "ValidatorConfigIn": {
+    "additionalProperties": false,
+    "properties": {
+     "config": {
+      "additionalProperties": true,
+      "title": "Config",
+      "type": "object"
+     },
+     "validator": {
+      "title": "Validator",
+      "type": "string"
+     }
+    },
+    "required": [
+     "validator"
+    ],
+    "title": "ValidatorConfigIn",
+    "type": "object"
+   },
+   "uesh_api__routers__knowledge__NewVersionIn": {
+    "additionalProperties": false,
+    "properties": {
+     "change_reason": {
+      "maxLength": 2000,
+      "minLength": 3,
+      "title": "Change Reason",
+      "type": "string"
+     },
+     "from_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "From Version"
+     }
+    },
+    "required": [
+     "change_reason"
+    ],
+    "title": "NewVersionIn",
+    "type": "object"
+   },
+   "uesh_api__routers__policy__NewVersionIn": {
+    "additionalProperties": false,
+    "properties": {
+     "change_reason": {
+      "maxLength": 2000,
+      "minLength": 3,
+      "title": "Change Reason",
+      "type": "string"
+     }
+    },
+    "required": [
+     "change_reason"
+    ],
+    "title": "NewVersionIn",
+    "type": "object"
+   },
+   "uesh_api__routers__rules__NewVersionIn": {
+    "additionalProperties": false,
+    "properties": {
+     "change_reason": {
+      "maxLength": 2000,
+      "minLength": 3,
+      "title": "Change Reason",
+      "type": "string"
+     },
+     "from_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "From Version"
+     }
+    },
+    "required": [
+     "change_reason"
+    ],
+    "title": "NewVersionIn",
+    "type": "object"
+   }
+  }
+ },
+ "info": {
+  "title": "UESH Admin API",
+  "version": "0.1.0"
+ },
+ "openapi": "3.1.0",
+ "paths": {
+  "/api/v1/agents": {
+   "get": {
+    "operationId": "list_agents_api_v1_agents_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "List Agents"
+   },
+   "post": {
+    "operationId": "create_agent_api_v1_agents_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AgentCreateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Agent"
+   }
+  },
+  "/api/v1/agents/meta": {
+   "get": {
+    "operationId": "agent_meta_api_v1_agents_meta_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Agent Meta"
+   }
+  },
+  "/api/v1/agents/{key}": {
+   "get": {
+    "operationId": "get_agent_api_v1_agents__key__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "key",
+      "required": true,
+      "schema": {
+       "title": "Key",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Agent"
+   }
+  },
+  "/api/v1/agents/{key}/versions": {
+   "post": {
+    "operationId": "new_agent_version_api_v1_agents__key__versions_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "key",
+      "required": true,
+      "schema": {
+       "title": "Key",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/uesh_api__routers__policy__NewVersionIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "New Agent Version"
+   }
+  },
+  "/api/v1/agents/{key}/versions/{version_no}": {
+   "patch": {
+    "operationId": "patch_agent_version_api_v1_agents__key__versions__version_no__patch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "key",
+      "required": true,
+      "schema": {
+       "title": "Key",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "version_no",
+      "required": true,
+      "schema": {
+       "title": "Version No",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AgentPatchIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Patch Agent Version"
+   }
+  },
+  "/api/v1/agents/{key}/versions/{version_no}/review": {
+   "post": {
+    "operationId": "review_agent_api_v1_agents__key__versions__version_no__review_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "key",
+      "required": true,
+      "schema": {
+       "title": "Key",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "version_no",
+      "required": true,
+      "schema": {
+       "title": "Version No",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReviewIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Review Agent"
+   }
+  },
+  "/api/v1/agents/{key}/versions/{version_no}/submit": {
+   "post": {
+    "operationId": "submit_agent_api_v1_agents__key__versions__version_no__submit_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "key",
+      "required": true,
+      "schema": {
+       "title": "Key",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "version_no",
+      "required": true,
+      "schema": {
+       "title": "Version No",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SubmitIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Submit Agent"
+   }
+  },
+  "/api/v1/audit-logs": {
+   "get": {
+    "operationId": "audit_logs_api_v1_audit_logs_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "action",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 80,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Action"
+      }
+     },
+     {
+      "in": "query",
+      "name": "entity_type",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 40,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Entity Type"
+      }
+     },
+     {
+      "in": "query",
+      "name": "outcome",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Outcome"
+      }
+     },
+     {
+      "in": "query",
+      "name": "actor_email",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 254,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Actor Email"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "maximum": 10000,
+       "minimum": 1,
+       "title": "Page",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page_size",
+      "required": false,
+      "schema": {
+       "default": 25,
+       "maximum": 100,
+       "minimum": 1,
+       "title": "Page Size",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Audit Logs"
+   }
+  },
+  "/api/v1/audit-logs/verify": {
+   "get": {
+    "operationId": "audit_verify_api_v1_audit_logs_verify_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Audit Verify"
+   }
+  },
+  "/api/v1/auth/change-password": {
+   "post": {
+    "operationId": "change_password_api_v1_auth_change_password_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PasswordChangeIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Change Password"
+   }
+  },
+  "/api/v1/auth/login": {
+   "post": {
+    "operationId": "login_api_v1_auth_login_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LoginIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Login"
+   }
+  },
+  "/api/v1/auth/logout": {
+   "post": {
+    "operationId": "logout_api_v1_auth_logout_post",
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Logout"
+   }
+  },
+  "/api/v1/auth/me": {
+   "get": {
+    "operationId": "me_api_v1_auth_me_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Me"
+   }
+  },
+  "/api/v1/auth/refresh": {
+   "post": {
+    "operationId": "refresh_api_v1_auth_refresh_post",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Refresh"
+   }
+  },
+  "/api/v1/conditions/evaluate": {
+   "post": {
+    "operationId": "condition_evaluate_api_v1_conditions_evaluate_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/EvaluateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Condition Evaluate"
+   }
+  },
+  "/api/v1/conditions/fields": {
+   "get": {
+    "operationId": "condition_fields_api_v1_conditions_fields_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Condition Fields"
+   }
+  },
+  "/api/v1/conditions/validate": {
+   "post": {
+    "operationId": "condition_validate_api_v1_conditions_validate_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ConditionIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Condition Validate"
+   }
+  },
+  "/api/v1/dashboard": {
+   "get": {
+    "operationId": "dashboard_api_v1_dashboard_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Dashboard"
+   }
+  },
+  "/api/v1/exceptions": {
+   "get": {
+    "operationId": "list_exceptions_api_v1_exceptions_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "state",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "State"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "maximum": 10000,
+       "minimum": 1,
+       "title": "Page",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page_size",
+      "required": false,
+      "schema": {
+       "default": 25,
+       "maximum": 100,
+       "minimum": 1,
+       "title": "Page Size",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Exceptions"
+   },
+   "post": {
+    "operationId": "request_exception_api_v1_exceptions_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ExceptionIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Request Exception"
+   }
+  },
+  "/api/v1/exceptions/{exc_id}/review": {
+   "post": {
+    "operationId": "review_exception_api_v1_exceptions__exc_id__review_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "exc_id",
+      "required": true,
+      "schema": {
+       "title": "Exc Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ExceptionReviewIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Review Exception"
+   }
+  },
+  "/api/v1/exceptions/{exc_id}/revoke": {
+   "post": {
+    "operationId": "revoke_exception_api_v1_exceptions__exc_id__revoke_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "exc_id",
+      "required": true,
+      "schema": {
+       "title": "Exc Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Revoke Exception"
+   }
+  },
+  "/api/v1/imports": {
+   "get": {
+    "operationId": "list_imports_api_v1_imports_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "page",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "maximum": 10000,
+       "minimum": 1,
+       "title": "Page",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page_size",
+      "required": false,
+      "schema": {
+       "default": 25,
+       "maximum": 100,
+       "minimum": 1,
+       "title": "Page Size",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Imports"
+   },
+   "post": {
+    "operationId": "create_import_api_v1_imports_post",
+    "requestBody": {
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "$ref": "#/components/schemas/Body_create_import_api_v1_imports_post"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Import"
+   }
+  },
+  "/api/v1/imports/{batch_id}": {
+   "get": {
+    "operationId": "get_import_api_v1_imports__batch_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "batch_id",
+      "required": true,
+      "schema": {
+       "title": "Batch Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Import"
+   }
+  },
+  "/api/v1/imports/{batch_id}/confirm": {
+   "post": {
+    "operationId": "confirm_import_api_v1_imports__batch_id__confirm_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "batch_id",
+      "required": true,
+      "schema": {
+       "title": "Batch Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ConfirmIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Confirm Import"
+   }
+  },
+  "/api/v1/imports/{batch_id}/discard": {
+   "post": {
+    "operationId": "discard_import_api_v1_imports__batch_id__discard_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "batch_id",
+      "required": true,
+      "schema": {
+       "title": "Batch Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Discard Import"
+   }
+  },
+  "/api/v1/integrations/registry/status": {
+   "get": {
+    "operationId": "registry_status_api_v1_integrations_registry_status_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Registry Status"
+   }
+  },
+  "/api/v1/knowledge/collections": {
+   "get": {
+    "operationId": "list_collections_api_v1_knowledge_collections_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "List Collections"
+   },
+   "post": {
+    "operationId": "create_collection_api_v1_knowledge_collections_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CollectionIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Collection"
+   }
+  },
+  "/api/v1/knowledge/documents": {
+   "get": {
+    "operationId": "list_documents_api_v1_knowledge_documents_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 100,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Q"
+      }
+     },
+     {
+      "in": "query",
+      "name": "collection",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Collection"
+      }
+     },
+     {
+      "in": "query",
+      "name": "state",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "State"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "maximum": 10000,
+       "minimum": 1,
+       "title": "Page",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page_size",
+      "required": false,
+      "schema": {
+       "default": 25,
+       "maximum": 100,
+       "minimum": 1,
+       "title": "Page Size",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Documents"
+   },
+   "post": {
+    "operationId": "create_document_api_v1_knowledge_documents_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DocCreateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Document"
+   }
+  },
+  "/api/v1/knowledge/documents/{public_id}": {
+   "get": {
+    "operationId": "get_document_api_v1_knowledge_documents__public_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "public_id",
+      "required": true,
+      "schema": {
+       "title": "Public Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Document"
+   }
+  },
+  "/api/v1/knowledge/documents/{public_id}/versions": {
+   "post": {
+    "operationId": "new_document_version_api_v1_knowledge_documents__public_id__versions_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "public_id",
+      "required": true,
+      "schema": {
+       "title": "Public Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/uesh_api__routers__knowledge__NewVersionIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "New Document Version"
+   }
+  },
+  "/api/v1/knowledge/documents/{public_id}/versions/{version_no}": {
+   "get": {
+    "operationId": "get_document_version_api_v1_knowledge_documents__public_id__versions__version_no__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "public_id",
+      "required": true,
+      "schema": {
+       "title": "Public Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "version_no",
+      "required": true,
+      "schema": {
+       "title": "Version No",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Document Version"
+   },
+   "patch": {
+    "operationId": "patch_document_version_api_v1_knowledge_documents__public_id__versions__version_no__patch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "public_id",
+      "required": true,
+      "schema": {
+       "title": "Public Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "version_no",
+      "required": true,
+      "schema": {
+       "title": "Version No",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DocPatchIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Patch Document Version"
+   }
+  },
+  "/api/v1/knowledge/documents/{public_id}/versions/{version_no}/review": {
+   "post": {
+    "operationId": "review_document_version_api_v1_knowledge_documents__public_id__versions__version_no__review_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "public_id",
+      "required": true,
+      "schema": {
+       "title": "Public Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "version_no",
+      "required": true,
+      "schema": {
+       "title": "Version No",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReviewIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Review Document Version"
+   }
+  },
+  "/api/v1/knowledge/documents/{public_id}/versions/{version_no}/submit": {
+   "post": {
+    "operationId": "submit_document_version_api_v1_knowledge_documents__public_id__versions__version_no__submit_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "public_id",
+      "required": true,
+      "schema": {
+       "title": "Public Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "version_no",
+      "required": true,
+      "schema": {
+       "title": "Version No",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SubmitIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Submit Document Version"
+   }
+  },
+  "/api/v1/knowledge/search": {
+   "post": {
+    "operationId": "search_knowledge_api_v1_knowledge_search_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SearchIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Search Knowledge"
+   }
+  },
+  "/api/v1/packs": {
+   "get": {
+    "operationId": "list_packs_api_v1_packs_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "List Packs"
+   },
+   "post": {
+    "operationId": "create_pack_api_v1_packs_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PackCreateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Pack"
+   }
+  },
+  "/api/v1/packs/{key}": {
+   "get": {
+    "operationId": "get_pack_api_v1_packs__key__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "key",
+      "required": true,
+      "schema": {
+       "title": "Key",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Pack"
+   }
+  },
+  "/api/v1/packs/{key}/versions": {
+   "post": {
+    "operationId": "new_pack_version_api_v1_packs__key__versions_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "key",
+      "required": true,
+      "schema": {
+       "title": "Key",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/uesh_api__routers__policy__NewVersionIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "New Pack Version"
+   }
+  },
+  "/api/v1/packs/{key}/versions/{version_no}": {
+   "patch": {
+    "operationId": "patch_pack_version_api_v1_packs__key__versions__version_no__patch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "key",
+      "required": true,
+      "schema": {
+       "title": "Key",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "version_no",
+      "required": true,
+      "schema": {
+       "title": "Version No",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PackPatchIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Patch Pack Version"
+   }
+  },
+  "/api/v1/packs/{key}/versions/{version_no}/review": {
+   "post": {
+    "operationId": "review_pack_api_v1_packs__key__versions__version_no__review_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "key",
+      "required": true,
+      "schema": {
+       "title": "Key",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "version_no",
+      "required": true,
+      "schema": {
+       "title": "Version No",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReviewIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Review Pack"
+   }
+  },
+  "/api/v1/packs/{key}/versions/{version_no}/submit": {
+   "post": {
+    "operationId": "submit_pack_api_v1_packs__key__versions__version_no__submit_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "key",
+      "required": true,
+      "schema": {
+       "title": "Key",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "version_no",
+      "required": true,
+      "schema": {
+       "title": "Version No",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SubmitIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Submit Pack"
+   }
+  },
+  "/api/v1/publish-jobs/{job_id}": {
+   "get": {
+    "operationId": "get_job_api_v1_publish_jobs__job_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "job_id",
+      "required": true,
+      "schema": {
+       "title": "Job Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Job"
+   }
+  },
+  "/api/v1/releases": {
+   "get": {
+    "operationId": "list_releases_api_v1_releases_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "page",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "maximum": 10000,
+       "minimum": 1,
+       "title": "Page",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page_size",
+      "required": false,
+      "schema": {
+       "default": 25,
+       "maximum": 100,
+       "minimum": 1,
+       "title": "Page Size",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Releases"
+   },
+   "post": {
+    "operationId": "create_candidate_api_v1_releases_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CandidateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Candidate"
+   }
+  },
+  "/api/v1/releases/{release_id}": {
+   "get": {
+    "operationId": "get_release_api_v1_releases__release_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "release_id",
+      "required": true,
+      "schema": {
+       "title": "Release Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Release"
+   }
+  },
+  "/api/v1/releases/{release_id}/publish": {
+   "post": {
+    "operationId": "publish_release_api_v1_releases__release_id__publish_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "release_id",
+      "required": true,
+      "schema": {
+       "title": "Release Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": true,
+      "schema": {
+       "maxLength": 100,
+       "minLength": 8,
+       "title": "Idempotency-Key",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Publish Release"
+   }
+  },
+  "/api/v1/releases/{release_id}/review": {
+   "post": {
+    "operationId": "review_release_api_v1_releases__release_id__review_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "release_id",
+      "required": true,
+      "schema": {
+       "title": "Release Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReleaseReviewIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Review Release"
+   }
+  },
+  "/api/v1/releases/{release_id}/rollback-candidates": {
+   "post": {
+    "operationId": "rollback_api_v1_releases__release_id__rollback_candidates_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "release_id",
+      "required": true,
+      "schema": {
+       "title": "Release Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CandidateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Rollback"
+   }
+  },
+  "/api/v1/roles": {
+   "get": {
+    "operationId": "roles_api_v1_roles_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Roles"
+   }
+  },
+  "/api/v1/rule-categories": {
+   "get": {
+    "operationId": "list_categories_api_v1_rule_categories_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "List Categories"
+   },
+   "post": {
+    "operationId": "create_category_api_v1_rule_categories_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CategoryIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Category"
+   }
+  },
+  "/api/v1/rules": {
+   "get": {
+    "operationId": "list_rules_api_v1_rules_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 100,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Q"
+      }
+     },
+     {
+      "in": "query",
+      "name": "category",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Category"
+      }
+     },
+     {
+      "in": "query",
+      "name": "severity",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Severity"
+      }
+     },
+     {
+      "in": "query",
+      "name": "state",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "State"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lifecycle",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": "active",
+       "title": "Lifecycle"
+      }
+     },
+     {
+      "in": "query",
+      "name": "tag",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Tag"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "maximum": 10000,
+       "minimum": 1,
+       "title": "Page",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page_size",
+      "required": false,
+      "schema": {
+       "default": 25,
+       "maximum": 100,
+       "minimum": 1,
+       "title": "Page Size",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Rules"
+   },
+   "post": {
+    "operationId": "create_rule_api_v1_rules_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RuleCreateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Rule"
+   }
+  },
+  "/api/v1/rules/{public_id}": {
+   "get": {
+    "operationId": "get_rule_api_v1_rules__public_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "public_id",
+      "required": true,
+      "schema": {
+       "title": "Public Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Rule"
+   }
+  },
+  "/api/v1/rules/{public_id}/archive": {
+   "post": {
+    "operationId": "archive_rule_api_v1_rules__public_id__archive_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "public_id",
+      "required": true,
+      "schema": {
+       "title": "Public Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Archive Rule"
+   }
+  },
+  "/api/v1/rules/{public_id}/unarchive": {
+   "post": {
+    "operationId": "unarchive_rule_api_v1_rules__public_id__unarchive_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "public_id",
+      "required": true,
+      "schema": {
+       "title": "Public Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Unarchive Rule"
+   }
+  },
+  "/api/v1/rules/{public_id}/versions": {
+   "post": {
+    "operationId": "new_version_api_v1_rules__public_id__versions_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "public_id",
+      "required": true,
+      "schema": {
+       "title": "Public Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/uesh_api__routers__rules__NewVersionIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "New Version"
+   }
+  },
+  "/api/v1/rules/{public_id}/versions/{version_no}": {
+   "get": {
+    "operationId": "get_version_api_v1_rules__public_id__versions__version_no__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "public_id",
+      "required": true,
+      "schema": {
+       "title": "Public Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "version_no",
+      "required": true,
+      "schema": {
+       "title": "Version No",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Version"
+   },
+   "patch": {
+    "operationId": "patch_version_api_v1_rules__public_id__versions__version_no__patch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "public_id",
+      "required": true,
+      "schema": {
+       "title": "Public Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "version_no",
+      "required": true,
+      "schema": {
+       "title": "Version No",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RulePatchIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Patch Version"
+   }
+  },
+  "/api/v1/rules/{public_id}/versions/{version_no}/diff": {
+   "get": {
+    "operationId": "diff_version_api_v1_rules__public_id__versions__version_no__diff_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "public_id",
+      "required": true,
+      "schema": {
+       "title": "Public Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "version_no",
+      "required": true,
+      "schema": {
+       "title": "Version No",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "against",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Against"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Diff Version"
+   }
+  },
+  "/api/v1/rules/{public_id}/versions/{version_no}/review": {
+   "post": {
+    "operationId": "review_version_api_v1_rules__public_id__versions__version_no__review_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "public_id",
+      "required": true,
+      "schema": {
+       "title": "Public Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "version_no",
+      "required": true,
+      "schema": {
+       "title": "Version No",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReviewIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Review Version"
+   }
+  },
+  "/api/v1/rules/{public_id}/versions/{version_no}/submit": {
+   "post": {
+    "operationId": "submit_version_api_v1_rules__public_id__versions__version_no__submit_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "public_id",
+      "required": true,
+      "schema": {
+       "title": "Public Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "version_no",
+      "required": true,
+      "schema": {
+       "title": "Version No",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SubmitIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Submit Version"
+   }
+  },
+  "/api/v1/users": {
+   "get": {
+    "operationId": "list_users_api_v1_users_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "page",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "maximum": 10000,
+       "minimum": 1,
+       "title": "Page",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page_size",
+      "required": false,
+      "schema": {
+       "default": 25,
+       "maximum": 100,
+       "minimum": 1,
+       "title": "Page Size",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Users"
+   },
+   "post": {
+    "operationId": "create_user_api_v1_users_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UserCreateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create User"
+   }
+  },
+  "/api/v1/users/{user_id}": {
+   "patch": {
+    "operationId": "patch_user_api_v1_users__user_id__patch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "user_id",
+      "required": true,
+      "schema": {
+       "title": "User Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UserPatchIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Patch User"
+   }
+  },
+  "/api/v1/validators": {
+   "get": {
+    "operationId": "list_validators_api_v1_validators_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "List Validators"
+   }
+  },
+  "/api/v1/validators/validate-config": {
+   "post": {
+    "operationId": "validate_validator_config_api_v1_validators_validate_config_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ValidatorConfigIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Validate Validator Config"
+   }
+  }
+ }
+}

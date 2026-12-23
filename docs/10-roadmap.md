@@ -1,0 +1,32 @@
+# 10. Phase 1 roadmap
+
+Status as of 2026-12-23. "Done" means implemented and covered by an automated test that passed. See
+[STATUS.md](STATUS.md) for detail.
+
+| Milestone | Status | Notes |
+|---|---|---|
+| M0 Foundation | Done | Repo layout, migrations, threat model, tests, CI workflow (not yet run on GitHub) |
+| M1 Admin Control Plane | Done (UI not browser-tested) | Auth, roles, dashboard, rule registry, immutable versions, review |
+| M2 Conditions & Knowledge | Done | DSL + preview, Markdown editor, safe import, search, document versions, links |
+| M3 Security Agent Manager | Done | Profile, packs, permissions, budget, 18 curated seed rules with fixtures |
+| M4 Release Pipeline | Done (local registry) | Snapshot, compile, sign, approval, publish worker, rollback; PR-based publishing deferred |
+| M5 Local Security Runtime | Done | init/sync/verify/cache/resolve/adapters/check/report |
+| M6 Review & Enforcement | Mostly done | Gate, attestations, review packet, exceptions, CI template; finding states beyond OPEN/ACCEPTED_EXCEPTION deferred |
+| M7 Integration & Pilot | Started | Vertical slice passes end-to-end; no pilot on a real project; nothing deployed |
+
+## Next, in order
+
+1. **Browser E2E for the panel** (Playwright): login, rule create with condition preview, link a document,
+   submit/review, build/approve/publish a release, exceptions, empty and error states.
+2. **Run CI on GitHub** and fix whatever the Linux runners surface. The workflow has only been written, not run.
+3. **Per-rule test cases + impact diff** (adapted from Ordo): example contexts with expected applicability, run at
+   release validation; a pre-publish diff of applicability across sample profiles.
+4. **Dependency checks** (`pip-audit`, `npm audit`) as catalog validators so SEC-DEP-001 stops being guidance-only.
+5. **Finding lifecycle** (FIX_PROPOSED → FIXED_PENDING_VERIFICATION → VERIFIED_FIXED, DISMISSED_AFTER_REVIEW) across runs.
+6. **Rule library growth** toward 50–100 reviewed rules, each with a fixture, through the normal review flow.
+7. **Deployment guide** for Neon + a small FastAPI host, with backup/restore tested.
+8. **Optional:** Conftest as a second verifier in the registry repo; PR-based publishing via a scoped GitHub App;
+   pgvector retrieval behind a measured benchmark; runtime tool-call hooks (Prempti/Ordo Guard design).
+
+Out of scope for Phase 1: other specialist agents (categories exist, marked planned), Anti-Agentic Cyber Defense,
+offensive testing.

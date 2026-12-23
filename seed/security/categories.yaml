@@ -1,0 +1,19 @@
+- {key: security, name: Security}
+- {key: security.secrets, name: Secrets management}
+- {key: security.injection, name: Injection and unsafe interpretation}
+- {key: security.transport, name: Transport security}
+- {key: security.configuration, name: Secure configuration}
+- {key: security.cryptography, name: Cryptography}
+- {key: security.authentication, name: Authentication and sessions}
+- {key: security.authorization, name: Authorisation and tenancy}
+- {key: security.output_encoding, name: Output encoding and XSS}
+- {key: security.request, name: "Request handling (CSRF, CORS, SSRF)"}
+- {key: security.logging, name: Logging and error handling}
+- {key: security.supply_chain, name: Dependencies and supply chain}
+- {key: security.ai, name: AI agents and RAG}
+# Registered for later phases - no rules or agents ship for these yet.
+- {key: engineering, name: Engineering}
+- {key: engineering.system_design, name: System design (planned)}
+- {key: engineering.database, name: Database engineering (planned)}
+- {key: engineering.backend, name: Backend and API (planned)}
+- {key: engineering.frontend, name: Frontend (planned)}

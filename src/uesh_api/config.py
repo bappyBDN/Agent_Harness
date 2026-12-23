@@ -1,0 +1,55 @@
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """All configuration comes from the environment / .env (see .env.example). No secrets in code."""
+
+    model_config = SettingsConfigDict(env_prefix="UESH_", env_file=".env", extra="ignore")
+
+    environment: Literal["dev", "test", "prod"] = "dev"
+    database_url: str = "sqlite:///./var/uesh.db"
+
+    # Sessions & browser security
+    cookie_secure: bool = True
+    session_ttl_minutes: int = Field(default=480, ge=5, le=1440)
+    session_idle_minutes: int = Field(default=60, ge=5, le=480)
+    cors_origins: list[str] = ["http://localhost:5173"]
+    login_max_attempts: int = 5
+    login_window_minutes: int = 15
+    allow_self_approval: bool = False  # dev-only convenience; refused in prod
+
+    # Publishing
+    registry_path: Path = Path("./var/policy-registry")
+    registry_remote: str | None = None  # optional git remote to push release tags to
+    signing_key_path: Path = Path("./var/keys/release_signing.pem")
+    run_worker_in_process: bool = True
+
+    # Limits
+    max_upload_bytes: int = 2 * 1024 * 1024
+    max_zip_entries: int = 200
+    max_zip_uncompressed_bytes: int = 20 * 1024 * 1024
+
+    def check_production_safety(self) -> list[str]:
+        problems = []
+        if self.environment == "prod":
+            if not self.cookie_secure:
+                problems.append("UESH_COOKIE_SECURE must be true in prod")
+            if self.allow_self_approval:
+                problems.append("UESH_ALLOW_SELF_APPROVAL must be false in prod")
+            if self.database_url.startswith("sqlite"):
+                problems.append("prod requires PostgreSQL (UESH_DATABASE_URL)")
+            if any(o == "*" for o in self.cors_origins):
+                problems.append("wildcard CORS origin is not allowed")
+        return problems
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

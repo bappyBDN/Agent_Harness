@@ -1,0 +1,9 @@
+# Original UESH guides (Apache-2.0). They summarise practice in our own words and link to OWASP
+# sources for depth. Imported OWASP text must instead carry license CC-BY-SA-4.0 plus attribution.
+- {public_id: KB-SECRETS, collection: security, title: "Managing secrets and dependencies", file: secrets.md, license: Apache-2.0, tags: [secrets, supply-chain], source_url: "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"}
+- {public_id: KB-INJECTION, collection: security, title: "Preventing injection and unsafe interpretation", file: injection.md, license: Apache-2.0, tags: [injection], source_url: "https://cheatsheetseries.owasp.org/cheatsheets/Injection_Prevention_Cheat_Sheet.html"}
+- {public_id: KB-SECURE-CONFIG, collection: security, title: "Secure configuration, transport and logging", file: secure-config.md, license: Apache-2.0, tags: [configuration, tls, logging]}
+- {public_id: KB-CRYPTO, collection: security, title: "Passwords, tokens and JWTs", file: crypto.md, license: Apache-2.0, tags: [cryptography, authentication], source_url: "https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html"}
+- {public_id: KB-XSS, collection: security, title: "Output encoding and XSS prevention", file: xss.md, license: Apache-2.0, tags: [xss, frontend], source_url: "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html"}
+- {public_id: KB-AUTHZ-TENANCY, collection: security, title: "Object-level authorisation and tenant isolation", file: authz-tenancy.md, license: Apache-2.0, tags: [authorization, tenancy], source_url: "https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/"}
+- {public_id: KB-AGENT-SAFETY, collection: security, title: "Safe use of AI agents and retrieval", file: agent-safety.md, license: Apache-2.0, tags: [ai, agents]}

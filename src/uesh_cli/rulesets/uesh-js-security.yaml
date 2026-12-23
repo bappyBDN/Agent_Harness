@@ -1,0 +1,37 @@
+# UESH bundled Semgrep rules for JavaScript/TypeScript (original, Apache-2.0).
+rules:
+  - id: uesh.js.eval
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Dynamic code execution (eval / new Function) on a non-constant value (SEC-INJ-003).
+    patterns:
+      - pattern-either:
+          - pattern: eval($X)
+          - pattern: new Function(...)
+      - pattern-not: eval("...")
+  - id: uesh.js.raw-html-sink
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Untrusted data may reach a raw HTML sink. Use textContent or a reviewed sanitiser (SEC-XSS-001).
+    patterns:
+      - pattern-either:
+          - pattern: $E.innerHTML = $X
+          - pattern: $E.outerHTML = $X
+          - pattern: document.write(...)
+          - pattern: $E.insertAdjacentHTML($P, $X)
+      - pattern-not: $E.innerHTML = "..."
+      - pattern-not: $E.outerHTML = "..."
+  - id: uesh.js.react-dangerous-html
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: dangerouslySetInnerHTML bypasses React escaping (SEC-XSS-001).
+    pattern: <$EL dangerouslySetInnerHTML={$X} />
+  - id: uesh.js.math-random-token
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Secret-looking value generated with Math.random. Use crypto.getRandomValues or crypto.randomUUID (SEC-CRYPTO-002).
+    patterns:
+      - pattern: $V = <... Math.random() ...>
+      - metavariable-regex:
+          metavariable: $V
+          regex: (?i).*(token|secret|password|nonce|otp|salt|reset|key|session).*
