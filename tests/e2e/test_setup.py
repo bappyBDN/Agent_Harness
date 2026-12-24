@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -158,7 +159,6 @@ def test_a_cloned_project_cannot_supply_its_own_local_state_registry_or_connecti
                    cwd=shop, check=True)
     (shop / "big.py").write_text("x = 1\n" + "#" * 1_100_000 + "\n")
     r = _harness(shop, home, "check", "--all", "--format", "json")
-    import json
 
     report = json.loads(r.stdout)
     assert report["scope"]["skipped"] and report["gate"] in ("INCOMPLETE", "BLOCKED"), report["gate"]
@@ -181,3 +181,21 @@ def test_a_cloned_project_cannot_supply_its_own_local_state_registry_or_connecti
     connection = yaml.safe_load((home / "connection.yaml").read_text())
     assert connection["source"] == Path(settings.registry_path).resolve().as_posix()
     assert connection["trusted_keys"] == [settings._public_key]
+
+    # 5. CI: a change that edits harness.yaml cannot pass, and the trust root can come from the environment
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.test"]
+    subprocess.run(git + ["commit", "-qam", "base", "--allow-empty"], cwd=shop, check=True)
+    subprocess.run(["git", "branch", "-f", "base-ref"], cwd=shop, check=True)
+    cfg = yaml.safe_load((shop / "harness.yaml").read_text())
+    cfg["scan"] = {"exclude": ["**"]}  # would hide every file from every scanner
+    (shop / "harness.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
+    subprocess.run(git + ["commit", "-qam", "switch scanning off"], cwd=shop, check=True)
+    env_keys = {**os.environ, "UESH_TRUSTED_KEYS": settings._public_key, "UESH_CONFIG_HOME": str(home)}
+    r = subprocess.run([sys.executable, "-m", "uesh_cli.main", "check", "--base", "base-ref", "--format", "json",
+                        "--ignore-attestations"], cwd=shop, capture_output=True, text=True, timeout=600, env=env_keys)
+    report = json.loads(r.stdout)
+    assert report["gate"] == "INCOMPLETE" and "edits harness.yaml" in report["gate_explanation"]
+    r = subprocess.run([sys.executable, "-m", "uesh_cli.main", "check", "--base", "base-ref"], cwd=shop,
+                       capture_output=True, text=True, timeout=600,
+                       env={**env_keys, "UESH_TRUSTED_KEYS": "A" * 43 + "="})
+    assert r.returncode == 4 and "verification" in (r.stdout + r.stderr).lower()  # an untrusted key: refused

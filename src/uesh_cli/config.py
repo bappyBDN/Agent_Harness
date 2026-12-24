@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -130,10 +131,28 @@ def find_root(start: Path) -> Path:
     raise FileNotFoundError(f"no {CONFIG_FILE} found in {start} or its parents; run `harness init`")
 
 
+TRUSTED_KEYS_ENV = "UESH_TRUSTED_KEYS"
+
+
+def trusted_keys_override() -> list[str] | None:
+    """Release keys from the environment (a CI secret), comma or space separated.
+
+    In CI, harness.yaml comes from the pull request being checked, so its trusted_keys cannot be the trust root:
+    a PR could point the harness at its own registry signed with its own key. When this variable is set, only
+    these keys are trusted and the keys in harness.yaml are ignored.
+    """
+    raw = os.environ.get(TRUSTED_KEYS_ENV, "").strip()
+    return [k for k in re.split(r"[\s,]+", raw) if k] or None
+
+
 def load_config(root: Path) -> HarnessConfig:
     with open(root / CONFIG_FILE, encoding="utf-8") as fh:
         data = yaml.safe_load(fh) or {}
-    return HarnessConfig.model_validate(data)
+    cfg = HarnessConfig.model_validate(data)
+    override = trusted_keys_override()
+    if override:
+        cfg.policy.trusted_keys = override
+    return cfg
 
 
 def save_config(root: Path, cfg: HarnessConfig) -> None:

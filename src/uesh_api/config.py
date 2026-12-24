@@ -21,7 +21,10 @@ class Settings(BaseSettings):
     session_ttl_minutes: int = Field(default=480, ge=5, le=1440)
     session_idle_minutes: int = Field(default=60, ge=5, le=480)
     cors_origins: list[str] = ["http://localhost:5173"]
-    login_max_attempts: int = 5
+    login_max_attempts: int = 5  # failures for one email from one address
+    login_max_attempts_per_ip: int = 30  # failures from one address, any email (password spraying)
+    login_max_attempts_per_account: int = 50  # failures for one email, any address (distributed guessing)
+    login_concurrent_hashes: int = 4  # password checks at once; each Argon2 check uses about 64 MiB
     login_window_minutes: int = 15
     allow_self_approval: bool = False  # dev-only convenience; refused in prod
 

@@ -480,7 +480,7 @@ def plan(task: str = typer.Option(..., help="what you are about to change"),
                   disabled_rules=cfg.policy.disabled_rules)
     agent = _agent(verified.snapshot, cfg, agent_key)
     scoped = adapters_mod.rules_for_agent(verified.snapshot, agent, res.applied)
-    index = GuideIndex(cache_dir(root) / "guides.db", lock.manifest_sha256, verified.snapshot)
+    index = GuideIndex(None, lock.manifest_sha256, verified.snapshot)
     try:
         p = build_plan(task, ttype, stage, scoped, verified.snapshot, agent, index, lock.release_key,
                        _unknown_notes(res.resolutions), res.resolutions)
@@ -512,7 +512,9 @@ def check(full: bool = typer.Option(False, "--all", help="scan all tracked files
           base: Optional[str] = typer.Option(None, help="CI: diff against this ref (e.g. origin/main)"),
           stage: str = typer.Option("review"), task_type: Optional[str] = typer.Option(None, "--type"),
           output: str = typer.Option("text", "--format", help="text | json"),
-          fail_on_warn: bool = typer.Option(False)) -> None:
+          fail_on_warn: bool = typer.Option(False),
+          ignore_attestations: bool = typer.Option(False, help="CI: do not count `harness attest` records; human "
+                                                   "review must come from the pull request approval")) -> None:
     """Run the trusted checks bound to applicable rules and compute the gate."""
     root, cfg = _ctx()
     verified, lock = _active(root, cfg)
@@ -528,9 +530,14 @@ def check(full: bool = typer.Option(False, "--all", help="scan all tracked files
     results, raw = execute_checks(cfg, root, scope, bindings, report_dir)
     dh = diff_hash(root, scope.files)
     store = SessionStore(state_dir(root) / "session.db")
-    gate, outcomes = evaluate_gate(res.applied, results, store.attested_rules(dh))
+    gate, outcomes = evaluate_gate(res.applied, results, set() if ignore_attestations else store.attested_rules(dh))
     # Files too large to scan were not checked at all: the gate cannot honestly say PASS for them.
     if scope.skipped and gate in (GateStatus.PASS, GateStatus.WARN):
+        gate = GateStatus.INCOMPLETE
+    # A change to the harness's own settings (release, keys, packs, exclusions, tools) can switch checks off, so
+    # this change's result cannot be trusted until a person reviews that edit.
+    config_changed = sorted({CONFIG_FILE, "harness.lock"} & set(paths)) if base else []
+    if config_changed and gate in (GateStatus.PASS, GateStatus.WARN):
         gate = GateStatus.INCOMPLETE
     findings = [f for o in outcomes for f in o.findings]
     seen, unique = set(), []
@@ -543,7 +550,9 @@ def check(full: bool = typer.Option(False, "--all", help="scan all tracked files
         GateStatus.WARN: "only warn-level findings",
         GateStatus.INCOMPLETE: ("a required check did not run, errored, or a human review is pending"
                                 + (f"; {len(scope.skipped)} file(s) were too large to scan (scan.max_file_bytes)"
-                                   if scope.skipped else "")),
+                                   if scope.skipped else "")
+                                + (f"; this change edits {', '.join(config_changed)}, which needs a person's review"
+                                   if config_changed else "")),
         GateStatus.BLOCKED: "a confirmed blocking violation or failed required check",
     }[gate]
     report = {

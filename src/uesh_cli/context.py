@@ -49,10 +49,14 @@ def estimate_tokens(text: str) -> int:
 
 
 class GuideIndex:
-    """SQLite FTS5 index of the active release's guides, rebuilt only when the manifest changes."""
+    """SQLite FTS5 index of the active release's guides, built in memory from the verified snapshot on every run.
 
-    def __init__(self, path: Path, manifest_sha256: str, snap: Snapshot):
-        self.db = sqlite3.connect(path)
+    It used to be kept in .harness/cache/guides.db and reused while the manifest hash matched; that hash is
+    public, so a planted file could serve unsigned text as "approved guides". Rebuilding takes milliseconds.
+    """
+
+    def __init__(self, path: Path | None, manifest_sha256: str, snap: Snapshot):
+        self.db = sqlite3.connect(":memory:")
         self.fts = True
         try:
             self.db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING fts5(doc, version UNINDEXED, heading, "

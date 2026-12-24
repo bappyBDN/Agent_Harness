@@ -9,6 +9,7 @@ not integration-tested (marked experimental).
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -137,6 +138,31 @@ class Change:
     detail: str = ""
 
 
+def unsafe_path(root: Path, rel: str) -> str | None:
+    """Why writing `rel` under `root` is unsafe, or None.
+
+    A cloned repository can commit `AGENTS.md -> ~/.bashrc` or `.claude -> /somewhere`; following such a link would
+    write (or delete) outside the project. Every existing part of the path must be a real file or folder that stays
+    inside the project.
+    """
+    base = root.resolve()
+    cur = root
+    for part in Path(rel).parts:
+        cur = cur / part
+        if cur.is_symlink():
+            return f"{cur.relative_to(root).as_posix()} is a symbolic link; refusing to follow it"
+        if cur.exists() and not cur.resolve().is_relative_to(base):
+            return f"{cur.relative_to(root).as_posix()} points outside the project"
+    return None
+
+
+def _write(path: Path, content: str) -> None:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)  # never through a link
+    fd = os.open(path, flags, 0o644)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(content)
+
+
 def install(root: Path, adapters: list[str], body: str, *, force: bool = False, dry_run: bool = False) \
         -> tuple[list[Change], dict[str, str]]:
     changes: list[Change] = []
@@ -144,6 +170,10 @@ def install(root: Path, adapters: list[str], body: str, *, force: bool = False, 
     for name in adapters:
         for t in TARGETS[name]:
             path = root / t.path
+            problem = unsafe_path(root, t.path)
+            if problem:
+                changes.append(Change(t.path, "refused", problem))
+                continue
             new_block = _wrap(t, body)
             hashes[t.path] = sha256_text(_extract(new_block) or "")
             if not path.exists():
@@ -169,8 +199,7 @@ def install(root: Path, adapters: list[str], body: str, *, force: bool = False, 
                 changes.append(Change(t.path, "update"))
             if not dry_run:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                with open(path, "w", encoding="utf-8", newline="\n") as fh:
-                    fh.write(content)
+                _write(path, content)
     return changes, hashes
 
 
@@ -179,7 +208,11 @@ def uninstall(root: Path, adapters: list[str]) -> list[Change]:
     for name in adapters:
         for t in TARGETS[name]:
             path = root / t.path
-            if not path.exists():
+            if not path.exists() and not path.is_symlink():
+                continue
+            problem = unsafe_path(root, t.path)
+            if problem:
+                out.append(Change(t.path, "refused", problem))
                 continue
             text = path.read_text(encoding="utf-8")
             if _extract(text) is None:
@@ -191,7 +224,7 @@ def uninstall(root: Path, adapters: list[str]) -> list[Change]:
             else:
                 remaining = re.sub(r"\n*" + re.escape(START) + r".*?" + re.escape(END) + r"\n?", "\n", text,
                                    flags=re.S).strip()
-                path.write_text(remaining + "\n" if remaining else "", encoding="utf-8")
+                _write(path, remaining + "\n" if remaining else "")
                 out.append(Change(t.path, "section removed"))
     return out
 

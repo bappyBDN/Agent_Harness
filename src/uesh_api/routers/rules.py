@@ -285,8 +285,15 @@ def diff_version(public_id: str, version_no: int, against: int | None = None, _:
     v = version_or_404(rule.versions, version_no, "rule")
     base_no = against if against is not None else version_no - 1
     base = next((x for x in rule.versions if x.version_no == base_no), None)
-    new = rule_artifact(v).model_dump(mode="json")
-    old = rule_artifact(base).model_dump(mode="json") if base else {}
+    def fields(x) -> dict:
+        # a draft can be incomplete (not yet a valid artifact): compare the stored fields instead of failing
+        try:
+            return rule_artifact(x).model_dump(mode="json")
+        except ValidationError:
+            return {f: getattr(x, f, None) for f in EDITABLE_FIELDS}
+
+    new = fields(v)
+    old = fields(base) if base else {}
     changes = [{"field": k, "old": old.get(k), "new": new.get(k)}
                for k in sorted(set(new) | set(old)) if k not in ("version", "content_hash") and old.get(k) != new.get(k)]
     return {"version": version_no, "against": base.version_no if base else None, "changes": changes}

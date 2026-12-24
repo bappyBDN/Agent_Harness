@@ -29,6 +29,24 @@ def test_login_rate_limited(app):
     assert r.status_code == 429  # throttled even with the right password
 
 
+def test_password_spraying_from_one_address_is_throttled(app, settings):
+    settings.login_max_attempts_per_ip = 6
+    c = TestClient(app)
+    for i in range(6):  # a different email each time: the per-email counter never fills
+        c.post("/api/v1/auth/login", json={"email": f"guess{i}@example.test", "password": "nope-nope-nope"})
+    r = c.post("/api/v1/auth/login", json={"email": "owner@example.test", "password": PASSWORD})
+    assert r.status_code == 429
+
+
+def test_guessing_one_account_from_many_addresses_is_throttled(app, settings):
+    settings.login_max_attempts_per_account = 4
+    for i in range(4):
+        c = TestClient(app, client=(f"203.0.113.{i}", 50000))
+        c.post("/api/v1/auth/login", json={"email": "author@example.test", "password": "nope-nope-nope"})
+    r = TestClient(app).post("/api/v1/auth/login", json={"email": "author@example.test", "password": PASSWORD})
+    assert r.status_code == 429
+
+
 def test_login_requires_json_content_type(app):
     c = TestClient(app)
     r = c.post("/api/v1/auth/login", content=f"email=owner@example.test&password={PASSWORD}",

@@ -297,13 +297,22 @@ def set_superadmin(email: str = typer.Option(...), name: str = typer.Option("Sup
 
 @app.command("verify-audit")
 def verify_audit() -> None:
-    """Verify the audit hash chain."""
-    from .audit import verify_chain
+    """Verify the audit hash chain, and the audit rows recorded in the release registry's commits."""
+    from .audit import ANCHOR_RE, verify_anchors, verify_chain
+    from .services.releases import registry_messages
 
+    messages = registry_messages(get_settings().registry_path)
     with _db() as s:
         ok, broken = verify_chain(s)
+        problems = verify_anchors(s, messages)
     typer.echo("audit chain OK" if ok else f"audit chain BROKEN at id {broken}")
-    raise typer.Exit(0 if ok else 2)
+    anchors = len(ANCHOR_RE.findall(messages))
+    if problems:
+        for p in problems:
+            typer.echo(f"registry anchor MISMATCH: {p}")
+    else:
+        typer.echo(f"registry anchors OK ({anchors} checked)")
+    raise typer.Exit(0 if ok and not problems else 2)
 
 
 @app.command("public-key")

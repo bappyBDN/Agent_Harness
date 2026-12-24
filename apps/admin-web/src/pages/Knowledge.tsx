@@ -205,6 +205,11 @@ export function DocDetail() {
         title={d.title} intro={<>Version {d.version} <Stamp state={d.state} /> {d.collection} - {d.license}</>}
         actions={can("knowledge.write") && !hasOpen && <button className="btn" onClick={() => nv.mutate()}>Create new version</button>} />
       <Flags flags={d.import_flags} />
+      {d.content_withheld && (
+        <div className="panel small">
+          This guide is restricted. Its text is shown only to people who write or review knowledge.
+        </div>
+      )}
       <div className="grid-2">
         <DocForm key={`${vno}-${d.revision}`} initial={{ ...EMPTY_DOC, ...Object.fromEntries(Object.keys(EMPTY_DOC).map((k) => [k, d[k] ?? (EMPTY_DOC as any)[k]])) } as DocContent}
           disabled={!editable} saving={save.isPending} onSave={(x) => save.mutate(x)} />

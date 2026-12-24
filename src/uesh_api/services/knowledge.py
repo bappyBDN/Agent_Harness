@@ -48,26 +48,33 @@ def _terms(q: str) -> list[str]:
     return [t for t in re.findall(r"[a-z0-9][a-z0-9_\-]{1,40}", normalise_search(q))][:10]
 
 
-def searchable_version_ids(db: Session, include_drafts: bool) -> list:
-    """Latest approved version per document, plus the latest draft if requested."""
+def is_restricted(v) -> bool:
+    """A version is restricted if it is labelled so, or if its collection is restricted."""
+    return v.confidentiality == "restricted" or v.document.collection.access_scope == "restricted"
+
+
+def searchable_version_ids(db: Session, include_drafts: bool, include_restricted: bool = False) -> list:
+    """Latest approved version per document, plus the latest draft if requested; restricted ones only if allowed."""
     ids = []
     for doc in db.execute(select(KnowledgeDocument).where(KnowledgeDocument.lifecycle == "active")).scalars():
+        candidates = []
         approved = [v for v in doc.versions if v.state == "approved"]
         if approved:
-            ids.append(max(approved, key=lambda v: v.version_no).id)
+            candidates.append(max(approved, key=lambda v: v.version_no))
         if include_drafts:
             open_v = [v for v in doc.versions if v.state != "approved"]
             if open_v:
-                ids.append(max(open_v, key=lambda v: v.version_no).id)
+                candidates.append(max(open_v, key=lambda v: v.version_no))
+        ids += [v.id for v in candidates if include_restricted or not is_restricted(v)]
     return ids
 
 
 def search(db: Session, q: str, *, include_drafts: bool, collection: str | None = None,
-           limit: int = 20) -> list[dict[str, Any]]:
+           limit: int = 20, include_restricted: bool = False) -> list[dict[str, Any]]:
     terms = _terms(q)
     if not terms:
         return []
-    version_ids = searchable_version_ids(db, include_drafts)
+    version_ids = searchable_version_ids(db, include_drafts, include_restricted)
     if not version_ids:
         return []
     stmt = (select(KnowledgeChunk, KnowledgeDocumentVersion)

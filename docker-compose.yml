@@ -11,7 +11,8 @@
 name: uesh
 
 x-uesh-env: &uesh-env
-  UESH_ENVIRONMENT: ${UESH_ENVIRONMENT:-dev}
+  # prod by default: no API docs over the proxy, and start-up refuses insecure cookies, SQLite and self-approval.
+  UESH_ENVIRONMENT: ${UESH_ENVIRONMENT:-prod}
   UESH_DATABASE_URL: ${UESH_COMPOSE_DATABASE_URL:-postgresql+psycopg://uesh:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/uesh}
   # Browsers accept Secure cookies on http://localhost. Use HTTPS in front of the panel for any other host.
   UESH_COOKIE_SECURE: ${UESH_COOKIE_SECURE:-true}

@@ -184,7 +184,7 @@ docker compose exec api uesh-admin verify-audit`,
     title: t("Team and web-based setup", "টিম ও ওয়েব-ভিত্তিক সেটআপ"),
     blocks: [
       { kind: "steps", items: [
-        t("Run the Docker stack on a server and put HTTPS in front of nginx. Set UESH_ENVIRONMENT=prod in .env; production refuses insecure cookies, SQLite and self-approval.", "একটি সার্ভারে Docker স্ট্যাক চালান এবং nginx-এর সামনে HTTPS দিন। .env-এ UESH_ENVIRONMENT=prod দিন; প্রোডাকশনে অনিরাপদ কুকি, SQLite ও নিজে-অনুমোদন বন্ধ থাকে।"),
+        t("Run the Docker stack on a server and put HTTPS in front of nginx. The Docker stack runs with UESH_ENVIRONMENT=prod by default; production refuses insecure cookies, SQLite and self-approval.", "একটি সার্ভারে Docker স্ট্যাক চালান এবং nginx-এর সামনে HTTPS দিন। Docker স্ট্যাক ডিফল্টভাবে UESH_ENVIRONMENT=prod-এ চলে; প্রোডাকশনে অনিরাপদ কুকি, SQLite ও নিজে-অনুমোদন বন্ধ থাকে।"),
         t("Optional managed PostgreSQL (for example Neon): set UESH_COMPOSE_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST/DB?sslmode=require.", "ঐচ্ছিক managed PostgreSQL (যেমন Neon): UESH_COMPOSE_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST/DB?sslmode=require দিন।"),
         t("Create an empty private git repository for releases and set UESH_REGISTRY_REMOTE to its URL. The worker pushes every signed release there. Give the worker push access on the server, never in a project file.", "রিলিজের জন্য একটি খালি private git রিপোজিটরি তৈরি করে UESH_REGISTRY_REMOTE-এ তার URL দিন। worker প্রতিটি সাইন করা রিলিজ সেখানে push করবে। push-এর অনুমতি সার্ভারে দিন, কোনো প্রজেক্ট ফাইলে নয়।"),
         t("Developers then connect with the https URL instead of a folder:", "এরপর ডেভেলপাররা ফোল্ডারের বদলে https URL দিয়ে কানেক্ট করবেন:"),

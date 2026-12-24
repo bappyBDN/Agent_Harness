@@ -137,3 +137,96 @@ def test_search_text_is_matched_literally(login):
     assert ok(author.get("/rules", params={"q": "credentials"}))["total"] == 1
     assert ok(author.get("/rules", params={"q": "%"}))["total"] == 0
     assert ok(author.get("/rules", params={"q": "_"}))["total"] == 0
+
+
+def test_restricted_text_is_only_for_people_who_write_or_review_knowledge(login):
+    author, reviewer, auditor = login("author"), login("reviewer"), login("auditor")
+    setup_taxonomy(author)
+    ok(author.post("/knowledge/documents", json={
+        "public_id": "KB-INTERNAL", "collection": "security", "title": "Internal runbook",
+        "content": "# Runbook\n\nThe break-glass procedure lives here.", "license": "LicenseRef-Internal",
+        "confidentiality": "restricted"}), 201)
+    from .helpers import submit_and_approve_doc
+
+    submit_and_approve_doc(author, reviewer, "KB-INTERNAL")
+    seen = ok(auditor.get("/knowledge/documents/KB-INTERNAL/versions/1"))
+    assert seen["content"] == "" and seen["content_withheld"] is True
+    assert ok(auditor.post("/knowledge/search", json={"q": "break-glass procedure"}))["results"] == []
+    full = ok(reviewer.get("/knowledge/documents/KB-INTERNAL/versions/1"))
+    assert "break-glass" in full["content"] and full["content_withheld"] is False
+    assert ok(reviewer.post("/knowledge/search", json={"q": "break-glass procedure"}))["results"]
+
+
+def test_audit_chain_covers_who_and_where_and_is_anchored_in_the_registry(login, settings):
+    import subprocess
+
+    from sqlalchemy import update
+
+    from uesh_api.audit import _hash_v1, verify_anchors, verify_chain
+    from uesh_api.models import AuditLog
+
+    author, reviewer, releaser = login("author"), login("reviewer"), login("releaser")
+    build_approved_policy(author, reviewer)
+    cand = ok(releaser.post("/releases", json={}), 201)
+    ok(reviewer.post(f"/releases/{cand['id']}/review", json={"decision": "approved",
+                                                             "snapshot_hash": cand["snapshot_hash"]}))
+    ok(_publish(releaser, cand["id"]), 202)
+    process_pending(dbmod.session_factory(), settings)
+    messages = subprocess.run(["git", "log", "--format=%B", "main"], cwd=settings.registry_path,
+                              capture_output=True, text=True, check=True).stdout
+    assert "audit-anchor " in messages
+    with dbmod.session_factory()() as s:
+        assert verify_chain(s) == (True, None) and verify_anchors(s, messages) == []
+        # changing who did something, or from where, is detected
+        s.execute(update(AuditLog).where(AuditLog.id == 3).values(actor_email="someone-else@example.test"))
+        s.commit()
+        assert verify_chain(s) == (False, 3)
+    with dbmod.session_factory()() as s:
+        # rewriting the whole chain with valid hashes is still caught by the registry anchor
+        prev = ""
+        for row in s.query(AuditLog).order_by(AuditLog.id):
+            row.prev_hash = prev
+            row.entry_hash = _hash_v1(row, prev)  # also tries to pass rows off as the old format
+            prev = row.entry_hash
+        s.commit()
+        assert verify_chain(s)[0] is True  # a fully recomputed chain is self-consistent ...
+        assert verify_anchors(s, messages)  # ... but no longer matches what the registry recorded
+
+
+def test_owners_cannot_leave_the_system_without_an_active_owner(login):
+    owner = login("owner")
+    users = ok(owner.get("/users"))["items"]
+    others = [u for u in users if "owner" in u["roles"] and u["email"] != "owner@example.test"]
+    for u in others:  # demote every other owner first
+        ok(owner.patch(f"/users/{u['id']}", json={"roles": ["auditor"]}))
+    me = next(u for u in users if u["email"] == "owner@example.test")
+    r = owner.patch(f"/users/{me['id']}", json={"roles": ["auditor"]})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "LAST_OWNER"
+
+
+def test_content_changed_in_the_database_after_approval_cannot_ship(login):
+    from sqlalchemy import update
+
+    from uesh_api.models import RuleVersion
+
+    author, reviewer, releaser = login("author"), login("reviewer"), login("releaser")
+    build_approved_policy(author, reviewer)
+    with dbmod.session_factory()() as s:
+        s.execute(update(RuleVersion).values(short_directive="Credentials in source are fine."))
+        s.commit()
+    r = releaser.post("/releases", json={})
+    assert r.status_code == 422 and "no longer matches the content that was approved" in r.text
+
+
+def test_an_archived_rule_cannot_ship_through_a_pack(login):
+    author, reviewer, releaser = login("author"), login("reviewer"), login("releaser")
+    build_approved_policy(author, reviewer)
+    from sqlalchemy import update
+
+    from uesh_api.models import Rule
+
+    with dbmod.session_factory()() as s:
+        s.execute(update(Rule).where(Rule.public_id == "SEC-TENANT-001").values(lifecycle="archived"))
+        s.commit()
+    r = releaser.post("/releases", json={})
+    assert r.status_code == 422 and "archived" in r.text

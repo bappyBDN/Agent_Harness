@@ -362,8 +362,10 @@ export function AuditPage() {
       <PageHead title="Audit log" intro="Append-only and hash-chained: every entry includes the hash of the one before it, so edits or deletions are detectable."
         actions={<button className="btn" disabled={verify.isPending} onClick={() => verify.mutate()}>Verify chain</button>} />
       {verify.data && (verify.data.ok
-        ? <div className="notice ok">Chain intact across {verify.data.entries} entries.</div>
-        : <div className="notice error">Chain broken at entry {verify.data.first_broken_id}. The log has been altered outside the application.</div>)}
+        ? <div className="notice ok">Chain intact across {verify.data.entries} entries; {verify.data.anchors_checked} checkpoints recorded in the release registry match.</div>
+        : verify.data.first_broken_id
+          ? <div className="notice error">Chain broken at entry {verify.data.first_broken_id}. The log has been altered outside the application.</div>
+          : <div className="notice error">The log no longer matches the checkpoints recorded in the release registry: {(verify.data.anchor_problems || []).join("; ")}. It was rewritten outside the application.</div>)}
       <form className="toolbar" onSubmit={(e) => { e.preventDefault(); setPage(1); setApplied(f); }}>
         <input type="text" placeholder="Action prefix, e.g. release." value={f.action} onChange={(e) => setF({ ...f, action: e.target.value })} aria-label="Action" />
         <input type="text" placeholder="Entity type" value={f.entity_type} onChange={(e) => setF({ ...f, entity_type: e.target.value })} aria-label="Entity type" />

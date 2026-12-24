@@ -1,5 +1,10 @@
 # Put in an application repository that has harness.yaml + harness.lock committed.
 # The job fails on BLOCKED (exit 2) and INCOMPLETE (exit 3); reports are uploaded as artifacts.
+#
+# Trust: harness.yaml comes from the pull request being checked, so the release key must not. Store your release
+# public key (Admin panel > Releases, or `uesh-admin public-key`) as the repository secret UESH_TRUSTED_KEYS; only
+# that key is trusted here. A PR that edits harness.yaml or harness.lock gets INCOMPLETE until a person reviews it,
+# and local `harness attest` records do not count in CI: human review comes from the PR approval.
 name: uesh-security-gate
 on:
   pull_request:
@@ -22,9 +27,15 @@ jobs:
           echo "79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e  gl.tgz" | sha256sum -c -
           sudo tar xzf gl.tgz -C /usr/local/bin gitleaks
       - name: Sync the pinned release (signature verified)
-        run: harness sync --release "$(python -c "import json;print(json.load(open('harness.lock'))['release_key'])")"
+        env:
+          UESH_TRUSTED_KEYS: ${{ secrets.UESH_TRUSTED_KEYS }}
+        run: |
+          test -n "$UESH_TRUSTED_KEYS" || { echo "set the UESH_TRUSTED_KEYS repository secret"; exit 4; }
+          harness sync --release "$(python -c "import json;print(json.load(open('harness.lock'))['release_key'])")"
       - name: Gate
-        run: harness check --base "origin/${{ github.base_ref }}" --stage review
+        env:
+          UESH_TRUSTED_KEYS: ${{ secrets.UESH_TRUSTED_KEYS }}
+        run: harness check --base "origin/${{ github.base_ref }}" --stage review --ignore-attestations
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

@@ -5,7 +5,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+import threading
 from datetime import timedelta
+from functools import lru_cache
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
@@ -93,6 +95,19 @@ def constant_time_equal(a: str, b: str) -> bool:
 
 def rate_limit_key(email: str, ip: str) -> str:
     return hashlib.sha256(f"{email.lower()}|{ip}".encode()).hexdigest()
+
+
+def rate_limit_keys(email: str, ip: str) -> dict[str, str]:
+    """One counter per email+address, per address and per email (all stored as hashes, never in clear)."""
+    return {"pair": rate_limit_key(email, ip),
+            "ip": hashlib.sha256(f"ip|{ip}".encode()).hexdigest(),
+            "account": hashlib.sha256(f"account|{email.lower()}".encode()).hexdigest()}
+
+
+@lru_cache(maxsize=4)
+def password_check_slot(limit: int) -> threading.BoundedSemaphore:
+    """Bound how many Argon2 checks run at once, so a burst of logins cannot exhaust memory (one per limit)."""
+    return threading.BoundedSemaphore(limit)
 
 
 def session_expiry(minutes: int):

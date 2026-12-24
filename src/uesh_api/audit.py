@@ -59,24 +59,66 @@ def record(
         details=redact(details or {}),
         prev_hash=prev or "",
     )
-    entry.entry_hash = content_hash({
-        "prev": entry.prev_hash, "at": entry.occurred_at.isoformat(), "actor": str(entry.actor_id),
-        "action": action, "entity": f"{entity_type}:{entity_id}", "outcome": outcome, "details": entry.details,
-    })
+    entry.entry_hash = _hash_v2(entry, entry.prev_hash)
     db.add(entry)
     db.flush()
     return entry
 
 
+def _hash_v1(row: AuditLog, prev: str) -> str:
+    """Rows written before December 2026: actor email, address and request id were not covered."""
+    return content_hash({
+        "prev": prev, "at": row.occurred_at.isoformat(), "actor": str(row.actor_id), "action": row.action,
+        "entity": f"{row.entity_type}:{row.entity_id}", "outcome": row.outcome, "details": row.details,
+    })
+
+
+def _hash_v2(row: AuditLog, prev: str) -> str:
+    """Every stored field is covered."""
+    return content_hash({
+        "v": 2, "prev": prev, "at": row.occurred_at.isoformat(), "actor": str(row.actor_id),
+        "actor_email": row.actor_email, "action": row.action, "entity": f"{row.entity_type}:{row.entity_id}",
+        "outcome": row.outcome, "request_id": row.request_id, "ip": row.ip, "details": row.details,
+    })
+
+
 def verify_chain(db: Session) -> tuple[bool, int | None]:
-    """Return (ok, first_broken_id). Detects edits/deletions of audit rows."""
-    prev = ""
+    """Return (ok, first_broken_id). Detects edits/deletions of audit rows.
+
+    Older rows may use the first hash format; once a row uses the current one, every later row must too, so an
+    edited row cannot be passed off as an old-format row.
+    """
+    prev, current_seen = "", False
     for row in db.execute(select(AuditLog).order_by(AuditLog.id)).scalars():
-        expected = content_hash({
-            "prev": prev, "at": row.occurred_at.isoformat(), "actor": str(row.actor_id), "action": row.action,
-            "entity": f"{row.entity_type}:{row.entity_id}", "outcome": row.outcome, "details": row.details,
-        })
-        if row.prev_hash != prev or row.entry_hash != expected:
+        if row.prev_hash != prev:
+            return False, row.id
+        if row.entry_hash == _hash_v2(row, prev):
+            current_seen = True
+        elif current_seen or row.entry_hash != _hash_v1(row, prev):
             return False, row.id
         prev = row.entry_hash
     return True, None
+
+
+def head(db: Session) -> tuple[int, str] | None:
+    row = db.execute(select(AuditLog.id, AuditLog.entry_hash).order_by(AuditLog.id.desc()).limit(1)).first()
+    return (row[0], row[1]) if row else None
+
+
+ANCHOR_RE = re.compile(r"^audit-anchor (\d+) ([0-9a-f]{64})$", re.M)
+
+
+def verify_anchors(db: Session, messages: str) -> list[str]:
+    """Check the audit rows recorded in signed registry commits ("audit-anchor <id> <hash>") are unchanged.
+
+    The registry lives outside the database (and may be pushed to a remote), so rewriting the whole chain after
+    an edit is caught here even though anyone with database access could recompute the hashes themselves.
+    """
+    problems = []
+    for row_id, digest in ANCHOR_RE.findall(messages):
+        row = db.get(AuditLog, int(row_id))
+        if row is None:
+            problems.append(f"audit row {row_id} recorded in the registry is missing")
+        elif row.entry_hash != digest:
+            problems.append(f"audit row {row_id} differs from the hash recorded in the registry")
+    return problems

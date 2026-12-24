@@ -121,7 +121,12 @@ def doc_out(d: KnowledgeDocument) -> dict[str, Any]:
             "versions": [doc_version_summary(v) for v in d.versions], "updated_at": d.updated_at}
 
 
-def doc_version_detail(db: Session, v: KnowledgeDocumentVersion) -> dict[str, Any]:
+def can_read_restricted(actor: Actor | None) -> bool:
+    """Restricted text is for the people who write or review knowledge, not every reader (auditors included)."""
+    return actor is not None and (actor.can("knowledge.write") or actor.can("content.review"))
+
+
+def doc_version_detail(db: Session, v: KnowledgeDocumentVersion, actor: Actor | None = None) -> dict[str, Any]:
     users = {u.id: u for u in db.execute(select(User).where(User.id.in_({v.authored_by, v.reviewed_by} - {None})))
              .scalars()}
     linked = db.execute(select(RuleVersion).join(RuleKnowledgeLink, RuleKnowledgeLink.rule_version_id == RuleVersion.id)
@@ -133,7 +138,13 @@ def doc_version_detail(db: Session, v: KnowledgeDocumentVersion) -> dict[str, An
             "approvals": approval_history(v),
             "chunk_count": len(v.chunks), "current_hash": document_hash(v),
             "linked_rules": [{"rule_id": r.rule.public_id, "version": r.version_no, "state": r.state}
-                             for r in linked]}
+                             for r in linked]} | _withheld(v, actor)
+
+
+def _withheld(v: KnowledgeDocumentVersion, actor: Actor | None) -> dict[str, Any]:
+    if kb.is_restricted(v) and not can_read_restricted(actor):
+        return {"content": "", "content_withheld": True}
+    return {"content_withheld": False}
 
 
 def _new_doc_version(db: Session, doc: KnowledgeDocument, actor: Actor, version_no: int, data: dict[str, Any],
@@ -215,17 +226,17 @@ def create_document(response: Response, body: DocCreateIn, actor: Actor = Depend
 
 
 @router.get("/knowledge/documents/{public_id}")
-def get_document(public_id: str, _: Actor = Depends(require("read")), db: Session = Depends(get_db)):
+def get_document(public_id: str, actor: Actor = Depends(require("read")), db: Session = Depends(get_db)):
     doc = _doc(db, public_id)
     out = doc_out(doc)
-    out["latest_detail"] = doc_version_detail(db, doc.versions[-1]) if doc.versions else None
+    out["latest_detail"] = doc_version_detail(db, doc.versions[-1], actor) if doc.versions else None
     return out
 
 
 @router.get("/knowledge/documents/{public_id}/versions/{version_no}")
-def get_document_version(public_id: str, version_no: int, _: Actor = Depends(require("read")),
+def get_document_version(public_id: str, version_no: int, actor: Actor = Depends(require("read")),
                          db: Session = Depends(get_db)):
-    return doc_version_detail(db, version_or_404(_doc(db, public_id).versions, version_no, "document"))
+    return doc_version_detail(db, version_or_404(_doc(db, public_id).versions, version_no, "document"), actor)
 
 
 @router.post("/knowledge/documents/{public_id}/versions", status_code=201)
@@ -239,7 +250,7 @@ def new_document_version(response: Response, public_id: str, body: NewVersionIn,
     log(db, actor, "document.version_created", "document", public_id, {"version": v.version_no})
     db.commit()
     created(response, f"/knowledge/documents/{public_id}/versions/{v.version_no}")
-    return doc_version_detail(db, v)
+    return doc_version_detail(db, v, actor)
 
 
 @router.patch("/knowledge/documents/{public_id}/versions/{version_no}")
@@ -259,7 +270,7 @@ def patch_document_version(public_id: str, version_no: int, body: DocPatchIn,
     lifecycle.mark_edited(v)
     log(db, actor, "document.version_edited", "document", public_id, {"version": version_no})
     db.commit()
-    return doc_version_detail(db, v)
+    return doc_version_detail(db, v, actor)
 
 
 @router.post("/knowledge/documents/{public_id}/versions/{version_no}/submit")
@@ -268,7 +279,7 @@ def submit_document_version(public_id: str, version_no: int, body: SubmitIn,
     v = version_or_404(_doc(db, public_id).versions, version_no, "document")
     lifecycle.submit(db, actor, v, "document", public_id, lambda: document_hash(v), body.revision)
     db.commit()
-    return doc_version_detail(db, v)
+    return doc_version_detail(db, v, actor)
 
 
 @router.post("/knowledge/documents/{public_id}/versions/{version_no}/review")
@@ -279,14 +290,15 @@ def review_document_version(public_id: str, version_no: int, body: ReviewIn,
     lifecycle.review(db, actor, settings, v, "document", public_id, body.decision, body.content_hash, body.note,
                      lambda: document_hash(v))
     db.commit()
-    return doc_version_detail(db, v)
+    return doc_version_detail(db, v, actor)
 
 
 @router.post("/knowledge/search")
 def search_knowledge(body: SearchIn, actor: Actor = Depends(require("read")), db: Session = Depends(get_db)):
     include_drafts = body.include_drafts and (actor.can("knowledge.write") or actor.can("content.review"))
     return {"results": kb.search(db, body.q, include_drafts=include_drafts, collection=body.collection,
-                                 limit=body.limit), "include_drafts": include_drafts}
+                                 limit=body.limit, include_restricted=can_read_restricted(actor)),
+            "include_drafts": include_drafts}
 
 
 # ----------------------------------------------------------------------------- imports

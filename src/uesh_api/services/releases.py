@@ -30,7 +30,18 @@ from ..models import (
     RulePack,
     User,
 )
-from .artifacts import agent_artifact, exception_artifact, guide_artifact, pack_artifact, rule_artifact
+from .artifacts import (
+    agent_artifact,
+    agent_hash,
+    document_hash,
+    exception_artifact,
+    guide_artifact,
+    pack_artifact,
+    pack_hash,
+    rule_artifact,
+    rule_hash,
+)
+from .knowledge import is_restricted as kb_is_restricted
 from .lifecycle import latest_approved
 
 log = logging.getLogger("uesh.publish")
@@ -60,6 +71,13 @@ def latest_published(db: Session) -> Release | None:
                       .order_by(Release.published_at.desc()).limit(1)).scalar_one_or_none()
 
 
+def _check_approved_hash(errors: list[str], label: str, version, current: str) -> None:
+    """What ships must be exactly what was approved: catches content changed in the database after review."""
+    approvals = [a for a in getattr(version, "approvals", []) if a.decision == "approved"]
+    if version.content_hash != current or (approvals and approvals[-1].content_hash != current):
+        errors.append(f"{label} no longer matches the content that was approved; review it again")
+
+
 def build_candidate(db: Session, actor_id, notes: str = "") -> Release:
     errors: list[str] = []
     items: list[ReleaseItem] = []
@@ -68,32 +86,39 @@ def build_candidate(db: Session, actor_id, notes: str = "") -> Release:
         pv = latest_approved(pack.versions)
         if pv is None:
             continue
+        _check_approved_hash(errors, f"pack {pack.key}@{pv.version_no}", pv, pack_hash(pv))
         packs.append(pack_artifact(pv))
         items.append(ReleaseItem(artifact_kind="pack", pack_version_id=pv.id))
         for item in pv.items:
             rv = item.rule_version
             if rv.state != "approved":
                 errors.append(f"pack {pack.key} includes {rv.rule.public_id}@{rv.version_no} which is {rv.state}")
+            elif rv.rule.lifecycle == "archived":
+                errors.append(f"pack {pack.key} includes {rv.rule.public_id}, which is archived; approve a pack "
+                              "version without it")
             rule_versions[rv.id] = rv
     if not packs:
         raise invalid("No approved rule pack exists; approve at least one pack before creating a release")
     for rv in rule_versions.values():
+        _check_approved_hash(errors, f"{rv.rule.public_id}@{rv.version_no}", rv, rule_hash(rv))
         items.append(ReleaseItem(artifact_kind="rule", rule_version_id=rv.id))
         for link in rv.knowledge_links:
             dv = link.document_version
             if dv.state != "approved":
                 errors.append(f"{rv.rule.public_id}@{rv.version_no} links {dv.document.public_id}@{dv.version_no} "
                               f"which is {dv.state}")
-            elif dv.confidentiality == "restricted":
+            elif kb_is_restricted(dv):
                 # releases are copied to every project and to the registry remote: restricted text never ships
                 errors.append(f"{rv.rule.public_id}@{rv.version_no} links {dv.document.public_id}@{dv.version_no} "
                               "which is restricted; restricted guides cannot be part of a release")
             elif dv.id not in guides:
+                _check_approved_hash(errors, f"{dv.document.public_id}@{dv.version_no}", dv, document_hash(dv))
                 guides[dv.id] = dv
                 items.append(ReleaseItem(artifact_kind="guide", document_version_id=dv.id))
     for agent in db.execute(select(Agent)).scalars():
         av = latest_approved(agent.versions)
         if av is not None:
+            _check_approved_hash(errors, f"agent {agent.key}@{av.version_no}", av, agent_hash(av))
             agents.append(agent_artifact(av))
             items.append(ReleaseItem(artifact_kind="agent", agent_version_id=av.id))
     exceptions = current_exceptions(db, set(rule_versions))
@@ -263,8 +288,9 @@ def run_publish(db: Session, settings: Settings, job: PublishJob) -> None:
             verified = verify_release_dir(repo, [pub])  # independent check of what is on disk
             steps.append(f"compiled and verified {len(verified.manifest.files)} artifacts")
             _git(repo, "add", "-A")
+            anchor = audit.head(db)  # the audit trail so far, recorded outside the database
             _git(repo, "commit", "-q", "--allow-empty", "-m", f"Publish policy release {release.release_key}\n\n"
-                 f"snapshot {release.snapshot_hash}")
+                 f"snapshot {release.snapshot_hash}" + (f"\naudit-anchor {anchor[0]} {anchor[1]}" if anchor else ""))
             _git(repo, "tag", "-a", tag, "-m", f"UESH release {release.release_key}")
             commit = _tag_commit(repo, tag)
             steps.append(f"committed {commit[:12] if commit else '?'} and tagged {tag}")
@@ -299,6 +325,14 @@ def run_publish(db: Session, settings: Settings, job: PublishJob) -> None:
                      outcome="failed", details={"error": message[:500], "attempt": job.attempts})
         db.commit()
         log.warning("publish failed for %s: %s", release.release_key, message)
+
+
+def registry_messages(repo: Path) -> str:
+    """All commit messages on the registry's main branch ('' if there is no registry yet)."""
+    if not (repo / ".git").exists():
+        return ""
+    res = _git(repo, "log", "--format=%B", "main", check=False)
+    return res.stdout if res.returncode == 0 else ""
 
 
 def _subcommand(cmd) -> str:

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Header, Query, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from uesh_core.conditions import glob_problem
@@ -286,6 +286,8 @@ def request_exception(response: Response, body: ExceptionIn, actor: Actor = Depe
     enf = rv.enforcement or {}
     if not enf.get("waivable", True):
         raise ApiError(422, "NON_WAIVABLE", f"{body.rule_id} is non-waivable; exceptions are not permitted")
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(727275)"))  # numbering: one request at a time
     count = db.execute(select(func.count()).select_from(PolicyException)).scalar_one()
     e = PolicyException(public_id=f"EXC-{count + 1:04d}", rule_version_id=rv.id, project_key=body.project_key,
                         path_globs=body.path_globs, reason=body.reason, requested_by=actor.id,
@@ -364,10 +366,14 @@ def audit_logs(page: Page = Depends(), action: str | None = Query(None, max_leng
 
 
 @router.get("/audit-logs/verify")
-def audit_verify(_: Actor = Depends(require("audit.read")), db: Session = Depends(get_db)):
+def audit_verify(_: Actor = Depends(require("audit.read")), db: Session = Depends(get_db),
+                 settings: Settings = Depends(get_settings)):
     ok, broken = audit_mod.verify_chain(db)
     count = db.execute(select(func.count()).select_from(AuditLog)).scalar_one()
-    return {"ok": ok, "first_broken_id": broken, "entries": count}
+    messages = rel.registry_messages(settings.registry_path)
+    problems = audit_mod.verify_anchors(db, messages)
+    return {"ok": ok and not problems, "first_broken_id": broken, "entries": count,
+            "anchors_checked": len(audit_mod.ANCHOR_RE.findall(messages)), "anchor_problems": problems}
 
 
 @router.get("/dashboard")

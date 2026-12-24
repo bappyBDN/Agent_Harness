@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from .. import audit
@@ -25,7 +25,8 @@ from ..security import (
     new_token,
     password_problems,
     permissions_for,
-    rate_limit_key,
+    password_check_slot,
+    rate_limit_keys,
     session_expiry,
     token_hash,
     verify_password,
@@ -80,19 +81,35 @@ def _new_session(db: Session, user: User, request: Request, settings: Settings) 
 def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db),
           settings: Settings = Depends(get_settings)):
     ip = client_ip(request)
-    key = rate_limit_key(body.email, ip)
+    keys = rate_limit_keys(body.email, ip)
+    key = keys["pair"]
+    if db.get_bind().dialect.name == "postgresql":
+        # count-then-insert must not race: parallel attempts for the same email and address queue here
+        db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": int(key[:15], 16)})
     since = utcnow() - timedelta(minutes=settings.login_window_minutes)
-    failures = db.execute(select(func.count()).select_from(LoginAttempt).where(
-        LoginAttempt.key_hash == key, LoginAttempt.success.is_(False), LoginAttempt.at >= since)).scalar_one()
-    if failures >= settings.login_max_attempts:
-        audit.record(db, action="auth.login_throttled", outcome="denied", details={"email": body.email}, ip=ip,
-                     request_id=request.state.request_id)
+    limits = {"pair": settings.login_max_attempts, "ip": settings.login_max_attempts_per_ip,
+              "account": settings.login_max_attempts_per_account}
+    def failures(kind: str) -> int:
+        return db.execute(select(func.count()).select_from(LoginAttempt).where(
+            LoginAttempt.key_hash == keys[kind], LoginAttempt.success.is_(False),
+            LoginAttempt.at >= since)).scalar_one()
+
+    exceeded = next((kind for kind, limit in limits.items() if failures(kind) >= limit), None)
+    if exceeded:
+        audit.record(db, action="auth.login_throttled", outcome="denied",
+                     details={"email": body.email, "limit": exceeded}, ip=ip, request_id=request.state.request_id)
         db.commit()
         raise ApiError(429, "TOO_MANY_ATTEMPTS", "Too many failed sign-in attempts. Try again later.")
     user = db.execute(select(User).where(func.lower(User.email) == body.email.lower())).scalar_one_or_none()
-    ok = verify_password(user.password_hash if user else None, body.password)
+    slot = password_check_slot(settings.login_concurrent_hashes)
+    if not slot.acquire(timeout=10):
+        raise ApiError(503, "BUSY", "The server is busy. Try again in a moment.")
+    try:
+        ok = verify_password(user.password_hash if user else None, body.password)
+    finally:
+        slot.release()
     if not ok or user is None or user.status != "active":
-        db.add(LoginAttempt(key_hash=key, success=False))
+        db.add_all([LoginAttempt(key_hash=k, success=False) for k in keys.values()])
         audit.record(db, action="auth.login_failed", outcome="denied", details={"email": body.email}, ip=ip,
                      request_id=request.state.request_id)
         db.commit()
@@ -219,6 +236,8 @@ def get_user(user_id: str, _: Actor = Depends(require("users.manage")), db: Sess
 @router.patch("/users/{user_id}")
 def patch_user(user_id: str, body: UserPatchIn, actor: Actor = Depends(require("users.manage")),
                db: Session = Depends(get_db)):
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(727276)"))  # owner changes one at a time (see below)
     user = db.get(User, parse_uuid(user_id, "user"))
     if user is None:
         raise not_found("user")
@@ -234,6 +253,13 @@ def patch_user(user_id: str, body: UserPatchIn, actor: Actor = Depends(require("
         if user.id == actor.user.id and body.status == "disabled":
             raise ApiError(409, "SELF_DISABLE", "You cannot disable your own account")
         user.status = changes["status"] = body.status
+    db.flush()
+    # Two owners demoting each other at the same moment must not leave nobody able to manage users.
+    owners = db.execute(select(func.count()).select_from(User).join(UserRole).where(
+        User.status == "active", UserRole.role_key == "owner")).scalar_one()
+    if owners == 0:
+        db.rollback()
+        raise ApiError(409, "LAST_OWNER", "At least one active owner must remain")
     if body.status == "disabled" or body.roles is not None:
         for s in db.execute(select(AuthSession).where(AuthSession.user_id == user.id,
                                                       AuthSession.revoked_at.is_(None))).scalars():
