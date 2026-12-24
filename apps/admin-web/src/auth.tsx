@@ -36,15 +36,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     loading: q.isLoading,
     // UI hiding is for usability only; the API enforces every permission.
     can: (perm) => !!q.data?.permissions.includes(perm),
+    // Keep the ["me"] query in the cache: clearing it detaches the observer above, so the screen would not switch
+    // until a reload. Drop every other query (another user's data) and set "me" from the response instead.
     signIn: async (email, password) => {
-      await post("/auth/login", { email, password });
-      qc.clear();
-      await qc.invalidateQueries({ queryKey: ["me"] });
+      const r = await post<Me & { csrf_token?: string }>("/auth/login", { email, password });
+      qc.removeQueries({ predicate: (query) => query.queryKey[0] !== "me" });
+      qc.setQueryData<Me | null>(["me"], { user: r.user, permissions: r.permissions });
     },
     signOut: async () => {
-      await post("/auth/logout");
-      qc.clear();
-      qc.setQueryData(["me"], null);
+      try {
+        await post("/auth/logout");
+      } finally {
+        qc.removeQueries({ predicate: (query) => query.queryKey[0] !== "me" });
+        qc.setQueryData<Me | null>(["me"], null);
+      }
     },
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
