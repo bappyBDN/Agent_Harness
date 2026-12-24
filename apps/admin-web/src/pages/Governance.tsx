@@ -136,8 +136,10 @@ function ConnectProject() {
   const d = reg.data;
   if (!d?.release_public_key) return null;
   const remote: string | null = d.registry_remote_url;
-  const copyOut = "docker compose cp api:/app/var/policy-registry ./policy-registry";
-  const command = `harness setup --source ${remote ?? "<full path to>/policy-registry"} --trusted-key ${d.release_public_key}`;
+  // A real folder, so both commands run exactly as pasted (no placeholders: PowerShell rejects "<...>").
+  const local = /Win/i.test(navigator.userAgent) ? "C:\\uesh-policy-registry" : "$HOME/uesh-policy-registry";
+  const copyOut = `docker compose cp api:/app/var/policy-registry ${local}`;
+  const command = `harness setup --source ${remote ?? local} --trusted-key ${d.release_public_key}`;
   const copy = (text: string) => navigator.clipboard.writeText(text).then(() => toast("Copied"), () => toast("Copy failed", "error"));
   return (
     <div className="panel">
@@ -145,7 +147,7 @@ function ConnectProject() {
       {!d.latest_published && <div className="notice warn">Nothing is published yet. Projects can connect after the first release is published.</div>}
       {!remote && (
         <>
-          <p className="small">1. Copy the registry out of Docker. Run this in the folder with <code>docker-compose.yml</code>, and again after each release:</p>
+          <p className="small">1. Copy the published releases out of Docker. Run this in the folder with <code>docker-compose.yml</code>, and again after each new release:</p>
           <div className="command"><code>{copyOut}</code><button className="btn" onClick={() => copy(copyOut)}>Copy</button></div>
         </>
       )}
