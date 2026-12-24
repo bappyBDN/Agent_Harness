@@ -69,11 +69,31 @@ def run(argv: list[str], cwd: Path, timeout: int) -> Proc:
 # --------------------------------------------------------------------------- tools
 
 
+TOOLS_DIR_ENV = "UESH_TOOLS_DIR"
+# The harness's own pinned scanners (`.tools/` beside its source, see docs/operations.md). Never the project's:
+# a cloned repository must not be able to supply its own "scanner".
+BUNDLED_TOOLS_DIR = Path(__file__).resolve().parents[2] / ".tools"
+
+
+def _in_tools_dir(root: Path, name: str) -> str | None:
+    exe = name + ".exe" if os.name == "nt" else name
+    for candidate in (root / "bin" / exe, root / "venv" / "Scripts" / exe, root / "venv" / "bin" / exe, root / exe):
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
 def resolve_tool(cfg: HarnessConfig, name: str) -> str | None:
+    """harness.yaml `tools:`, then UESH_TOOLS_DIR, then the harness's own .tools/, then PATH."""
     configured = cfg.tools.get(name)  # type: ignore[arg-type]
     if configured:
         p = Path(configured)
         return str(p) if p.is_file() else None
+    for root in (os.environ.get(TOOLS_DIR_ENV), BUNDLED_TOOLS_DIR):
+        if root and Path(root).is_absolute():
+            found_in_dir = _in_tools_dir(Path(root), name)
+            if found_in_dir:
+                return found_in_dir
     found = shutil.which(name)
     if found and not Path(found).is_absolute():
         return None  # resolved from the current folder (Windows): a project could plant its own "scanner"

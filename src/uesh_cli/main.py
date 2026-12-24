@@ -156,11 +156,30 @@ def diff_hash(root: Path, files: list[str]) -> str:
     return sha256_text("\n".join(parts))
 
 
-def _context(cfg: HarnessConfig, stage: str, task_type: str | None, paths: list[str]) -> dict:
+def _project_facts(root: Path, cfg: HarnessConfig) -> dict:
+    """Declared facts, with the languages and frameworks found in the repository added to the declared ones.
+
+    A fact list can only grow from detection, never shrink: a project set up before it had code (``languages: []``)
+    must not keep language-bound mandatory rules, such as SQL injection, switched off once code arrives. An empty
+    list that detection cannot fill is treated as unknown, so those rules apply conservatively.
+    Detection reads manifests and file names only; it never runs project code.
+    """
+    facts = cfg.project.context()
+    found = detect_stack(root)["suggested"]
+    for name in ("languages", "frameworks"):
+        merged = sorted(set(facts.get(name) or []) | set(found.get(name) or []))
+        if merged:
+            facts[name] = merged
+        else:
+            facts.pop(name, None)
+    return facts
+
+
+def _context(cfg: HarnessConfig, stage: str, task_type: str | None, paths: list[str], root: Path) -> dict:
     task = {"stage": stage}
     if task_type:
         task["type"] = task_type
-    return {"project": cfg.project.context(), "task": task, "change": {"paths": paths}}
+    return {"project": _project_facts(root, cfg), "task": task, "change": {"paths": paths}}
 
 
 def _unknown_notes(resolutions) -> list[str]:
@@ -453,7 +472,7 @@ def rules_list(stage: str = typer.Option("implement"), task_type: Optional[str] 
     """Show rule IDs, versions, severity and why each does or does not apply."""
     root, cfg = _ctx()
     verified, _ = _active(root, cfg)
-    res = resolve(verified.snapshot, _context(cfg, stage, task_type, []), cfg.policy.packs,
+    res = resolve(verified.snapshot, _context(cfg, stage, task_type, [], root), cfg.policy.packs,
                   project_key=cfg.project.key, disabled_rules=cfg.policy.disabled_rules)
     for r in res.resolutions:
         if not all_rules and not r.applies:
@@ -475,7 +494,7 @@ def plan(task: str = typer.Option(..., help="what you are about to change"),
     inferred, hits = infer_task_type(task)
     ttype = task_type or inferred
     path_list = [p.strip() for p in (paths or "").split(",") if p.strip()]
-    ctx = _context(cfg, stage, ttype, path_list)
+    ctx = _context(cfg, stage, ttype, path_list, root)
     res = resolve(verified.snapshot, ctx, cfg.policy.packs, project_key=cfg.project.key,
                   disabled_rules=cfg.policy.disabled_rules)
     agent = _agent(verified.snapshot, cfg, agent_key)
@@ -521,7 +540,7 @@ def check(full: bool = typer.Option(False, "--all", help="scan all tracked files
     started = datetime.now(timezone.utc)
     paths, mode = changed_paths(root, base, full)
     scope = build_scope(root, cfg, paths, mode)
-    ctx = _context(cfg, stage, task_type, scope.files)
+    ctx = _context(cfg, stage, task_type, scope.files, root)
     res = resolve(verified.snapshot, ctx, cfg.policy.packs, project_key=cfg.project.key,
                   disabled_rules=cfg.policy.disabled_rules)
     run_id = "run_" + started.strftime("%Y%m%dT%H%M%S") + "_" + uuid.uuid4().hex[:6]
@@ -673,7 +692,7 @@ def show_report(fmt: str = typer.Option("markdown", "--format", help="markdown |
 
 def _install_adapters(root: Path, cfg: HarnessConfig, verified, lock, *, force: bool = False, dry_run: bool = False,
                       indent: str = ""):
-    res = resolve(verified.snapshot, _context(cfg, "implement", None, []), cfg.policy.packs,
+    res = resolve(verified.snapshot, _context(cfg, "implement", None, [], root), cfg.policy.packs,
                   project_key=cfg.project.key, disabled_rules=cfg.policy.disabled_rules)
     body = adapters_mod.render_body(lock.release_key, _agents(verified.snapshot, cfg), res.applied, verified.snapshot)
     changes, hashes = adapters_mod.install(root, list(cfg.agent.adapters), body, force=force, dry_run=dry_run)

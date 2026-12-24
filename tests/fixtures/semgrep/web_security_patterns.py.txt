@@ -129,3 +129,8 @@ def download_ok(name: str):
 def login_log_bad(email, password):
     log.info("login for %s with %s", email, password)  # expect: uesh.python.secret-in-log
     log.info("login ok for %s", email)
+
+
+def sql_concat(db, request):
+    db.execute("SELECT * FROM users WHERE name = '" + request.args["name"] + "'")  # expect: uesh.python.sql-string-build
+    db.execute("SELECT * FROM users WHERE name = ?", (request.args["name"],))

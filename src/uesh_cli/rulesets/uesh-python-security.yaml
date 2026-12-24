@@ -11,6 +11,7 @@ rules:
           - pattern: $CUR.$EXEC("..." % $X, ...)
           - pattern: $CUR.$EXEC("...".format(...), ...)
           - pattern: $CUR.$EXEC("..." + $X, ...)
+          - pattern: $CUR.$EXEC("..." + $X + $Y, ...)
           - patterns:
               - pattern-inside: |
                   $Q = f"..."

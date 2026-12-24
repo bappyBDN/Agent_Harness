@@ -108,6 +108,10 @@ The end-to-end test and `harness check` use pinned tools:
 | semgrep | 1.190.0 | `.tools/venv` |
 | bandit | 1.9.4 | `.tools/venv` |
 
+`harness` looks for each scanner in this order: `tools:` in the project's `harness.yaml`, the folder named by `UESH_TOOLS_DIR` (absolute path; `bin/`, `venv/Scripts/` or `venv/bin/`), this repository's own `.tools/`, then `PATH`. A scanner is never taken from the project being checked. `harness doctor` shows which one is used.
+
+Language-bound rules (for example SEC-INJ-001) use the declared `languages` plus those found in the repository, so a project set up before it had code still gets them once code is added.
+
 CI installs the same versions (see `.github/workflows/ci.yml`). Tests that need them are **skipped, not passed**, when they are missing.
 
 ## Add the harness to a project

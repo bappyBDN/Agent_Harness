@@ -52,3 +52,34 @@ def test_agent_folders_that_link_outside_the_project_are_refused(tmp_path):
 def test_plain_paths_are_fine(tmp_path):
     assert adapters.unsafe_path(tmp_path, "AGENTS.md") is None
     assert adapters.unsafe_path(tmp_path, ".claude/skills/uesh-policy/SKILL.md") is None
+
+
+def test_languages_found_in_the_repository_keep_language_rules_on(tmp_path):
+    """A project set up before it had code (`languages: []`) must not keep SQL-injection rules switched off."""
+    from uesh_cli.main import _project_facts
+
+    (tmp_path / "harness.yaml").write_text(CONFIG.replace("{key: demo}", "{key: demo, languages: []}"))
+    cfg = load_config(tmp_path)
+    assert "languages" not in _project_facts(tmp_path, cfg)  # empty and nothing found: unknown, applied to be safe
+    (tmp_path / "app.py").write_text("print('hi')\n")
+    assert _project_facts(tmp_path, cfg)["languages"] == ["python"]
+    (tmp_path / "harness.yaml").write_text(CONFIG.replace("{key: demo}", "{key: demo, languages: [go]}"))
+    assert _project_facts(tmp_path, load_config(tmp_path))["languages"] == ["go", "python"]  # only ever grows
+
+
+def test_scanners_are_found_in_the_tools_folder_but_never_in_the_project(tmp_path, monkeypatch):
+    from uesh_cli import runners
+
+    (tmp_path / "harness.yaml").write_text(CONFIG)
+    cfg = load_config(tmp_path)
+    exe = "gitleaks.exe" if os.name == "nt" else "gitleaks"
+    tools = tmp_path / "tools"
+    (tools / "bin").mkdir(parents=True)
+    (tools / "bin" / exe).write_text("")
+    monkeypatch.setattr(runners, "BUNDLED_TOOLS_DIR", tmp_path / "missing")
+    monkeypatch.setattr(runners.shutil, "which", lambda name: None)
+    monkeypatch.setenv(runners.TOOLS_DIR_ENV, str(tools))
+    assert runners.resolve_tool(cfg, "gitleaks") == str(tools / "bin" / exe)
+    monkeypatch.setenv(runners.TOOLS_DIR_ENV, "tools")  # relative: would resolve inside the project; ignored
+    monkeypatch.chdir(tmp_path)
+    assert runners.resolve_tool(cfg, "gitleaks") is None
