@@ -41,6 +41,7 @@ from .context import GuideIndex, build_plan, estimate_tokens, infer_task_type
 from .detect import detect as detect_stack
 from .report import to_markdown
 from .runners import build_scope, execute_checks, resolve_tool, tool_version
+from . import setup as setup_mod
 from .session import SessionStore
 from .sync import SyncError, cache_dir, load_active, sync as do_sync
 
@@ -197,6 +198,152 @@ def init(key: str = typer.Option(..., help="project key, e.g. demo-saas"),
     for f in found["must_confirm"]:
         typer.echo(f"  - project.{f}")
     typer.echo("next: harness sync --latest")
+
+
+@app.command()
+def setup(source: Optional[str] = typer.Option(None, help="policy registry: https git URL or local path "
+                                               "(remembered for your next projects)"),
+          trusted_key: Optional[str] = typer.Option(None, help="release public key from your admin (remembered)"),
+          agents: Optional[str] = typer.Option(None, help="comma-separated agent keys (default: every agent in the "
+                                               "release)"),
+          packs: Optional[str] = typer.Option(None, help="comma-separated pack keys (default: every pack those "
+                                              "agents use)"),
+          adapter: Optional[str] = typer.Option(None, help="comma-separated: claude-code, codex, cursor, copilot "
+                                                "(default: detected)"),
+          update: bool = typer.Option(False, help="move to the newest published release"),
+          force: bool = typer.Option(False, help="replace agent files that exist but are not UESH-managed"),
+          path: Path = typer.Option(Path("."), help="project root"),
+          remember: bool = typer.Option(True, help="remember --source and --trusted-key for new projects")) -> None:
+    """Set up this project in one step: config, verified policy, agent instructions and the Claude Code skill.
+
+    Safe to run again: it keeps your harness.yaml choices and pinned release, refreshes the agent files, and
+    repairs anything missing. Use --update to move to the newest release.
+    """
+    root = path.resolve()
+    if not root.is_dir():
+        fail(f"{root} is not a folder")
+    cwd = Path.cwd()
+    config_path = root / CONFIG_FILE
+    remembered = setup_mod.load_connection()
+    src = setup_mod.normalise_source(source, cwd) if source else None
+    created = not config_path.exists()
+    keys = None
+    if created:  # check everything a new project needs before touching anything
+        src = src or (remembered or {}).get("source")
+        keys = [trusted_key] if trusted_key else (remembered or {}).get("trusted_keys")
+        if not src or not keys:
+            fail("first run on this machine: give the registry and key from your admin, e.g.\n"
+                 "  harness setup --source <registry> --trusted-key <public key>\n"
+                 "(the admin panel shows this command under Releases)")
+
+    # 1. git: `harness check` compares your changes with git
+    code, _ = _git(root, "rev-parse", "--is-inside-work-tree")
+    if code != 0:
+        if shutil.which("git") is None:
+            fail("git is not installed; `harness check` needs it to see your changes")
+        _git(root, "init", "--quiet")
+        typer.echo("1/5 git       initialised a new repository")
+    else:
+        typer.echo("1/5 git       ok")
+
+    # 2. harness.yaml: create it, or keep the existing one
+    if created:
+        found = detect_stack(root)
+        try:
+            facts = ProjectFacts(key=setup_mod.project_key_from(root), **found["suggested"])
+            cfg = HarnessConfig(project=facts, policy=PolicyConfig(source=src, trusted_keys=keys))
+        except ValidationError as exc:
+            fail("invalid setup options: " + "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}"
+                                                       for e in exc.errors()))
+        typer.echo(f"2/5 config    created {CONFIG_FILE} for project `{facts.key}` "
+                   f"(detected from: {', '.join(found['evidence']) or 'nothing yet'})")
+    else:
+        _, cfg = _ctx(root)
+        if src and src != cfg.policy.source:
+            cfg.policy.source = src
+            typer.echo(f"    registry changed to {src}")
+        if trusted_key and trusted_key not in cfg.policy.trusted_keys:
+            from uesh_core.signing import key_fingerprint
+
+            cfg.policy.trusted_keys.append(trusted_key)
+            typer.secho(f"    now also trusting release key {key_fingerprint(trusted_key)}", fg=typer.colors.YELLOW)
+        typer.echo(f"2/5 config    using existing {CONFIG_FILE} (project `{cfg.project.key}`)")
+    state_dir(root)
+
+    # 3. verified policy
+    previous = load_lock(root)
+    want_latest = created or update or not (cfg.policy.release or previous)
+    try:
+        result = do_sync(root, cfg, latest=want_latest, release_key=None if want_latest else (
+            cfg.policy.release or previous.release_key), previous_lock=previous)
+    except SyncError as exc:
+        hint = ("\n    Publish a release in the admin panel first (Releases > new candidate > approve > publish)."
+                if "no published releases" in str(exc) else "")
+        if created:
+            config_path.unlink(missing_ok=True)  # leave no half-configured project behind
+        fail(f"3/5 policy    could not get a verified release: {exc}{hint}")
+    snap = result.release.snapshot
+    release_agents, release_packs = setup_mod.policy_from_release(snap)
+    if agents is not None:
+        cfg.policy.agents = [a for a in agents.split(",") if a] or cfg.policy.agents
+    elif created:
+        cfg.policy.agents = release_agents or cfg.policy.agents
+    if packs is not None:
+        cfg.policy.packs = [p for p in packs.split(",") if p]
+    elif created:
+        cfg.policy.packs = release_packs
+    unknown = [a for a in cfg.policy.agents if a not in {x.key for x in snap.agents}]
+    if unknown:
+        fail(f"agent(s) not in release {result.lock.release_key}: {', '.join(unknown)} "
+             f"(available: {', '.join(release_agents)})")
+    cfg.policy.release = result.lock.release_key
+    typer.secho(f"3/5 policy    verified {result.lock.release_key}: {len(snap.rules)} rules, {len(snap.packs)} packs, "
+                f"{len(snap.guides)} guides, signed by {result.lock.key_fingerprint}", fg=typer.colors.GREEN)
+    typer.echo(f"              agents: {', '.join(cfg.policy.agents)}")
+
+    # 4. agent instruction files and the Claude Code skill
+    if adapter is not None:
+        cfg.agent.adapters = [a for a in adapter.split(",") if a]  # type: ignore[assignment]
+        evidence = ["chosen with --adapter"]
+    else:
+        detected, evidence = setup_mod.detect_adapters(root)
+        current = [] if created else list(cfg.agent.adapters)
+        cfg.agent.adapters = current + [a for a in detected if a not in current]  # type: ignore[assignment]
+    try:
+        cfg = HarnessConfig.model_validate(cfg.model_dump())
+    except ValidationError as exc:
+        fail(f"invalid setup options: {exc.errors()[0]['msg']}")
+    save_config(root, cfg)
+    save_lock(root, result.lock)
+    verified = load_active(root, cfg, result.lock)
+    typer.echo(f"4/5 agents    {', '.join(cfg.agent.adapters)} ({'; '.join(evidence)})")
+    changes = _install_adapters(root, cfg, verified, result.lock, force=force, indent="              ")
+    refused = [c for c in changes if c.action == "refused"]
+
+    # 5. scanners: missing ones make their checks NOT_RUN, never PASS
+    missing = [name for name in ("gitleaks", "semgrep", "bandit") if resolve_tool(cfg, name) is None]
+    if missing:
+        typer.secho(f"5/5 scanners  missing: {', '.join(missing)} (their checks will show NOT_RUN until installed)",
+                    fg=typer.colors.YELLOW)
+        for name in missing:
+            typer.echo(f"              {name}: {setup_mod.TOOL_HINTS[name]}")
+    else:
+        typer.echo("5/5 scanners  gitleaks, semgrep and bandit found")
+
+    if remember and (source or trusted_key):
+        saved = setup_mod.save_connection(cfg.policy.source, cfg.policy.trusted_keys)
+        typer.echo(f"\nremembered the registry and key in {saved}; next time just run `harness setup`")
+    must_confirm = [f for f in detect_stack(root)["must_confirm"] if getattr(cfg.project, f) is None]
+    typer.echo("")
+    if refused:
+        typer.secho("not finished: some agent files exist and are not managed by UESH; rerun with --force to "
+                    "replace them", fg=typer.colors.YELLOW)
+    typer.secho("ready." if not refused else "partly ready.", fg=typer.colors.GREEN, bold=True)
+    if must_confirm:
+        typer.echo(f"  - in {CONFIG_FILE}, fill in: {', '.join('project.' + f for f in must_confirm)} "
+                   "(unknown facts make mandatory rules apply, to be safe)")
+    typer.echo(f"  - commit {CONFIG_FILE}, harness.lock and the agent files listed above")
+    typer.echo(f"  - before a change: harness plan --task \"...\"   after it: harness check")
 
 
 @app.command()
@@ -479,24 +626,30 @@ def show_report(fmt: str = typer.Option("markdown", "--format", help="markdown |
     typer.echo((reports / run_id / ("report.json" if fmt == "json" else "report.md")).read_text(encoding="utf-8"))
 
 
-@adapters_app.command("install")
-def adapters_install(dry_run: bool = typer.Option(False), force: bool = typer.Option(False)) -> None:
-    """Generate/refresh managed sections for the configured agents."""
-    root, cfg = _ctx()
-    verified, lock = _active(root, cfg)
+def _install_adapters(root: Path, cfg: HarnessConfig, verified, lock, *, force: bool = False, dry_run: bool = False,
+                      indent: str = ""):
     res = resolve(verified.snapshot, _context(cfg, "implement", None, []), cfg.policy.packs,
                   project_key=cfg.project.key, disabled_rules=cfg.policy.disabled_rules)
     body = adapters_mod.render_body(lock.release_key, _agents(verified.snapshot, cfg), res.applied, verified.snapshot)
     changes, hashes = adapters_mod.install(root, list(cfg.agent.adapters), body, force=force, dry_run=dry_run)
     for c in changes:
-        typer.echo(f"{c.action:<10} {c.path} {c.detail}")
+        typer.echo(f"{indent}{c.action:<10} {c.path} {c.detail}")
     for name in cfg.agent.adapters:
         if name in adapters_mod.EXPERIMENTAL:
-            typer.secho(f"note: {name} adapter output is experimental (format per vendor docs, not integration-tested)",
-                        fg=typer.colors.YELLOW)
+            typer.secho(f"{indent}note: {name} adapter output is experimental (format per vendor docs, not "
+                        "integration-tested)", fg=typer.colors.YELLOW)
     if not dry_run:
         lock.adapters = {**lock.adapters, **hashes}
         save_lock(root, lock)
+    return changes
+
+
+@adapters_app.command("install")
+def adapters_install(dry_run: bool = typer.Option(False), force: bool = typer.Option(False)) -> None:
+    """Generate/refresh managed sections for the configured agents."""
+    root, cfg = _ctx()
+    verified, lock = _active(root, cfg)
+    _install_adapters(root, cfg, verified, lock, force=force, dry_run=dry_run)
 
 
 @adapters_app.command("uninstall")

@@ -207,7 +207,14 @@ def registry_status(_: Actor = Depends(require("read")), settings: Settings = De
         public_key = public_key_b64(load_private_key(settings.signing_key_path))
         fingerprint = key_fingerprint(public_key)
     latest = rel.latest_published(db)
-    return {"registry_path": str(settings.registry_path.resolve()),
+    remote_url = None
+    if settings.registry_remote and settings.registry_remote.startswith("https://"):
+        from urllib.parse import urlsplit, urlunsplit
+
+        parts = urlsplit(settings.registry_remote)  # never show credentials embedded in the remote
+        remote_url = urlunsplit((parts.scheme, parts.hostname + (f":{parts.port}" if parts.port else ""), parts.path,
+                                 "", ""))
+    return {"registry_path": str(settings.registry_path.resolve()), "registry_remote_url": remote_url,
             "registry_initialised": (settings.registry_path / ".git").exists(),
             "remote_configured": bool(settings.registry_remote), "signing_key_present": key_ok,
             "signing_key_fingerprint": fingerprint, "release_public_key": public_key,

@@ -92,18 +92,52 @@ The end-to-end test and `harness check` use pinned tools:
 
 CI installs the same versions (see `.github/workflows/ci.yml`). Tests that need them are **skipped, not passed**, when they are missing.
 
-## Agents in a project
+## Add the harness to a project
 
-```yaml
-# harness.yaml
-policy:
-  agents: [security-agent, backend-api-agent, oop-agent, database-agent]
-  packs: [security-web-api, engineering-backend-api, engineering-oop, engineering-database]
-```
+One command, in the project folder:
 
 ```sh
-harness sync --latest
-harness adapters install                 # AGENTS.md / CLAUDE.md get one section per enabled agent
+pip install "uesh @ git+https://github.com/bappyBDN/Agent_Harness.git@<commit>"
+harness setup --source <registry> --trusted-key <release public key>
+```
+
+The admin panel shows the exact command, with the key filled in, under **Releases > Connect a project**. With the
+Docker stack, the registry lives inside the container, so copy it out first (and again after each release):
+
+```sh
+docker compose cp api:/app/var/policy-registry ./policy-registry
+```
+
+`harness setup` does five things and prints each one:
+
+1. **git.** Initialises a repository if there is none; `harness check` compares your changes with git.
+2. **Config.** Creates `harness.yaml`. The project key comes from the folder name, and the stack facts it can read
+   from `pyproject.toml`, `requirements*.txt`, `package.json` or `go.mod`. It never runs project code.
+3. **Policy.** Downloads the newest published release and verifies its signature against the key you gave. It
+   enables every agent in the release (security first) and every pack they use. Rule conditions then decide what
+   applies from your facts.
+4. **Agent files.** Detects the coding agents you use (from `CLAUDE.md`, `.claude/`, `AGENTS.md`, `.cursor/` and
+   the `claude` and `codex` commands; Claude Code and Codex when none are found). It writes `CLAUDE.md`, the Claude
+   Code skill `.claude/skills/uesh-policy/SKILL.md` and `AGENTS.md`. Only UESH's own marked block is written;
+   existing text in those files is kept. A file at the skill's path that UESH did not write is left alone unless
+   you pass `--force`.
+5. **Scanners.** Reports any missing gitleaks, semgrep or bandit, with the pinned install command. Their checks
+   show NOT_RUN until installed, never PASS.
+
+The registry location and public key are remembered per user (`%APPDATA%\uesh\connection.yaml` on Windows,
+`~/.config/uesh/connection.yaml` elsewhere), so the next project needs only `harness setup`. A remembered key is
+only used to create a new `harness.yaml`; it never changes what an existing project trusts.
+
+Run `harness setup` again at any time. It keeps your `harness.yaml` choices and pinned release, refreshes the agent
+files and repairs anything missing. `harness setup --update` moves to the newest release. Options: `--agents`,
+`--packs` and `--adapter` narrow the defaults; `--no-remember` skips saving the connection.
+
+Then fill in the facts `setup` lists (type, tenancy, risk, personal data, payments) and commit `harness.yaml`,
+`harness.lock` and the agent files.
+
+## Agents in a project
+
+```sh
 harness plan --agent backend-api-agent --task "Add a paginated orders endpoint"
 harness check
 ```

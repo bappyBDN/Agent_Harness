@@ -39,6 +39,15 @@ EXPERIMENTAL = {"cursor", "copilot"}
 
 
 SEVERITIES = ["critical", "high", "medium", "low"]
+ROLE_USE = {
+    "security": "any change; always for auth, secrets, input handling, dependencies and data access",
+    "backend": "HTTP endpoints, request and response contracts, errors, pagination",
+    "oop": "class and module design, refactoring, interfaces",
+    "database": "schemas, migrations, queries, transactions",
+    "system_design": "architecture and service boundaries",
+    "frontend": "UI code",
+    "ai_rag": "LLM calls, retrieval and agent tools",
+}
 
 
 def agent_rule_ids(snap, agent: AgentArtifact | None) -> set[str]:
@@ -80,6 +89,8 @@ Directives this agent owns:
     if rest or not agents:
         sections.append("### Other applicable directives\n\n" + (_directives(rest) or "- (none)") + "\n")
     mandatory = [r for r in applied if r.rule.is_mandatory]
+    first = agents[0].key if agents else "security-agent"
+    pick = "\n".join(f"   - `{a.key}`: {ROLE_USE.get(a.role, a.name)}" for a in agents) or "   - (no agents enabled)"
     return f"""## UESH engineering and security policy
 
 Generated from verified policy release `{release_key}`. Do not edit this block; run
@@ -90,20 +101,25 @@ Mandatory directives ({len(mandatory)}) apply to every task, whichever agent is 
 {chr(10).join(sections)}
 ### Workflow
 
-1. Before coding a change, run `harness plan --agent <agent-key> --task "<what you are doing>"` and read
-   `.harness/context/plan.md`.
-2. After coding, run `harness check`. BLOCKED means a confirmed violation; INCOMPLETE means a required check did
-   not run or a human review is pending. Neither is a pass. UNVERIFIED rules had nothing that verified them.
-3. Never edit `harness.yaml` policy settings, `harness.lock`, cached releases or this block to make a check pass.
+1. Pick the agent whose work this is:
+{pick}
+2. Before coding, run `harness plan --agent {first} --task "<what you are doing>" --paths <files>` (with the agent
+   you picked) and read `.harness/context/plan.md`. Follow every directive in it.
+3. After coding, run `harness check` and fix what it reports. PASS and WARN can be committed. BLOCKED means a
+   confirmed violation; INCOMPLETE means a required check did not run or a human review is pending. Neither is a
+   pass. UNVERIFIED rules had nothing that verified them; say so instead of claiming they hold.
+4. Report the gate result honestly. Never edit `harness.yaml` policy settings, `harness.lock`, cached releases or
+   this block to make a check pass, and never mark a human review as done yourself.
 """
 
 
 def _wrap(target: Target, body: str) -> str:
     managed = f"{START}\n{body.rstrip()}\n{END}\n"
     if target.wrapper == "skill":
-        return ("---\nname: uesh-policy\ndescription: Apply the project's approved UESH security and engineering policy"
-                " (security, backend/API and OOP agents) when planning, writing or reviewing code changes, and run the"
-                " harness checks.\n---\n\n" + managed)
+        return ("---\nname: uesh-policy\ndescription: This project's approved security and engineering rules. Use"
+                " whenever you plan, write, refactor or review code in this repository, before you say a change is"
+                " done: it lists the rules that apply and how to run `harness plan` before coding and `harness check`"
+                " after.\n---\n\n" + managed)
     if target.wrapper == "cursor":
         return "---\ndescription: UESH engineering and security policy (generated)\nglobs: \"\"\nalwaysApply: true\n---\n\n" + managed
     return managed

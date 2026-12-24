@@ -250,3 +250,7 @@ input:disabled, select:disabled, textarea:disabled { background: #f6f7f9; color:
 .decisions { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); }
 .decisions li { padding-left: var(--s-3); border-left: 2px solid var(--rule); }
 .decision-note { margin-top: 2px; }
+
+/* a copyable shell command */
+.command { display: flex; gap: var(--s-3); align-items: flex-start; margin: var(--s-2) 0 var(--s-3); }
+.command code { flex: 1; display: block; padding: var(--s-2) var(--s-3); background: var(--paper); border: 1px solid var(--rule); border-radius: 4px; font-family: var(--mono); font-size: var(--t-xs); word-break: break-all; white-space: pre-wrap; }

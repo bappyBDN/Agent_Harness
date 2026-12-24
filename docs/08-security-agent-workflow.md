@@ -11,8 +11,7 @@ sequenceDiagram
   participant Agent as Native coding agent (Security Agent profile)
   participant H as harness CLI
   participant T as Trusted tools
-  Dev->>H: harness sync --latest (verify signature + hashes)
-  Dev->>H: harness adapters install (AGENTS.md / CLAUDE.md / SKILL.md managed blocks)
+  Dev->>H: harness setup (config, verified release, AGENTS.md / CLAUDE.md / SKILL.md managed blocks)
   Dev->>Agent: task
   Agent->>H: harness plan --task "..." (directives, required checks, guide excerpts)
   Agent->>Agent: implement within allowed tools
@@ -26,6 +25,8 @@ sequenceDiagram
 ```
 
 ## Steps
+
+`harness setup` does the sync and the adapter install in one command (see `docs/operations.md`).
 
 1. **Sync.** The release must verify against a key pinned in `harness.yaml`. On failure the last verified release
    stays active, and the CLI reports how old it is.

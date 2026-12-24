@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { get, patch, post, qs, type Paged } from "../api";
 import { useAuth } from "../auth";
 import { ApprovalHistory, useAction } from "../lifecycle";
-import { ConfirmButton, Empty, ErrorNote, Field, Hash, isSameUser, Loading, PageHead, Pager, Person, Severity, Stamp, When } from "../ui";
+import { ConfirmButton, Empty, ErrorNote, Field, Hash, isSameUser, Loading, PageHead, Pager, Person, Severity, Stamp, toast, When } from "../ui";
 
 // ---------------------------------------------------------------- overview
 
@@ -125,7 +125,34 @@ export function ReleasesList() {
         )}
       </div>
       {q.data && <Pager page={page} total={q.data.total} size={25} onPage={setPage} />}
+      <ConnectProject />
     </>
+  );
+}
+
+/** The one command a developer runs in their project. The key is public; it is what projects trust. */
+function ConnectProject() {
+  const reg = useQuery({ queryKey: ["registry"], queryFn: () => get("/integrations/registry/status") });
+  const d = reg.data;
+  if (!d?.release_public_key) return null;
+  const remote: string | null = d.registry_remote_url;
+  const copyOut = "docker compose cp api:/app/var/policy-registry ./policy-registry";
+  const command = `harness setup --source ${remote ?? "<full path to>/policy-registry"} --trusted-key ${d.release_public_key}`;
+  const copy = (text: string) => navigator.clipboard.writeText(text).then(() => toast("Copied"), () => toast("Copy failed", "error"));
+  return (
+    <div className="panel">
+      <h2>Connect a project</h2>
+      {!d.latest_published && <div className="notice warn">Nothing is published yet. Projects can connect after the first release is published.</div>}
+      {!remote && (
+        <>
+          <p className="small">1. Copy the registry out of Docker. Run this in the folder with <code>docker-compose.yml</code>, and again after each release:</p>
+          <div className="command"><code>{copyOut}</code><button className="btn" onClick={() => copy(copyOut)}>Copy</button></div>
+        </>
+      )}
+      <p className="small">{remote ? "" : "2. "}In the project folder, install the harness, then run:</p>
+      <div className="command"><code>{command}</code><button className="btn" onClick={() => copy(command)}>Copy</button></div>
+      <p className="small muted">This creates <code>harness.yaml</code>, verifies the signed release, and installs <code>CLAUDE.md</code>, the Claude Code skill and <code>AGENTS.md</code>. The registry and key are remembered, so later projects only need <code>harness setup</code>.</p>
+    </div>
   );
 }
 
