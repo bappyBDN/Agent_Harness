@@ -14,3 +14,9 @@
   layer: domain
   description: Normalization, relationships, constraints, ACID transactions and migrations.
   rules: [ENG-DB-001, ENG-DB-002, ENG-DB-003, ENG-DB-004, ENG-DB-005, ENG-DB-006, ENG-DB-007]
+- key: engineering-system-design
+  name: System design, scaling and resilience
+  layer: domain
+  description: Stateless scaling behind load balancers, health checks, graceful shutdown, failure containment, caching, pooling, observability and redundancy.
+  rules: [ENG-SYS-001, ENG-SYS-002, ENG-SYS-003, ENG-SYS-004, ENG-SYS-005, ENG-SYS-006, ENG-SYS-007, ENG-SYS-008,
+          ENG-SYS-009, ENG-SYS-010, ENG-SYS-011]

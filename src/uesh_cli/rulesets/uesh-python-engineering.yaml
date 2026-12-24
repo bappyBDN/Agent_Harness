@@ -120,3 +120,30 @@ rules:
           - pattern: $S.execute(update(...))
           - pattern: $S.execute(delete(...))
           - pattern: $S.execute(insert(...))
+
+  - id: uesh.python.blocking-call-in-async
+    languages: [python]
+    severity: WARNING
+    message: >-
+      A blocking call inside an async function stalls the event loop, so every request on this worker waits
+      (ENG-SYS-004). Use await asyncio.sleep, an async HTTP client such as httpx.AsyncClient, or run the blocking
+      work in a thread with asyncio.to_thread.
+    patterns:
+      - pattern-inside: |
+          async def $F(...):
+              ...
+      # A nested sync helper (e.g. run with asyncio.to_thread) may block. Limitation: an async function that
+      # defines one is skipped entirely, which can miss findings but never adds false ones.
+      - pattern-not-inside: |
+          async def $F(...):
+              ...
+              def $G(...):
+                  ...
+      - pattern-either:
+          - pattern: time.sleep(...)
+          - pattern: urllib.request.urlopen(...)
+          - patterns:
+              - pattern: requests.$M(...)
+              - metavariable-regex:
+                  metavariable: $M
+                  regex: ^(get|post|put|patch|delete|head|options|request)$

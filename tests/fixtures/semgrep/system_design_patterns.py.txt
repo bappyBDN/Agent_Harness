@@ -1,0 +1,42 @@
+import asyncio
+import time
+import urllib.request
+
+import httpx
+import requests
+
+
+async def poll_bad():
+    time.sleep(1)  # expect: uesh.python.blocking-call-in-async
+
+
+async def call_bad(url):
+    return requests.get(url, timeout=5)  # expect: uesh.python.blocking-call-in-async
+
+
+async def open_bad(url):
+    return urllib.request.urlopen(url, timeout=5)  # expect: uesh.python.blocking-call-in-async
+
+
+async def poll_ok():
+    await asyncio.sleep(1)
+
+
+async def call_ok(url):
+    async with httpx.AsyncClient(timeout=5) as client:
+        return await client.get(url)
+
+
+async def offload_ok(url):
+    return await asyncio.to_thread(requests.get, url, timeout=5)
+
+
+async def nested_sync_helper_ok():
+    def worker():
+        time.sleep(1)
+    await asyncio.to_thread(worker)
+
+
+def sync_ok():
+    time.sleep(1)
+    return requests.get("https://example.test", timeout=5)

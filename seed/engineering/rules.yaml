@@ -80,6 +80,9 @@
   priority: 45
   short_directive: Retry only safe operations on transient errors, with a small attempt limit, exponential backoff and jitter; never retry validation or authorisation failures.
   enforcement: {mode: warn}
+  sources:
+    - {framework: AWS Builders' Library, reference: "Timeouts, retries and backoff with jitter", url: "https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/"}
+    - {framework: Google SRE book, reference: Addressing Cascading Failures, url: "https://sre.google/sre-book/addressing-cascading-failures/"}
   guides: [KB-BACKEND-API]
   tags: [backend, reliability]
 - public_id: ENG-API-007
@@ -90,6 +93,9 @@
   short_directive: Each request commits all of its database changes once or none at all; no commits inside loops and no slow external calls inside an open transaction.
   applies_when: {field: project.database, operator: exists}
   enforcement: {mode: review}
+  sources:
+    - {framework: Patterns of Enterprise Application Architecture, reference: Unit of Work, url: "https://martinfowler.com/eaaCatalog/unitOfWork.html"}
+    - {framework: SQLAlchemy documentation, reference: Session basics, url: "https://docs.sqlalchemy.org/en/20/orm/session_basics.html"}
   checks:
     - {validator: semgrep.local, config: {ruleset: uesh-python-database, rule_ids: [uesh.python.commit-in-loop]}, required: false}
   guides: [KB-BACKEND-API, KB-DATABASE]
@@ -130,6 +136,8 @@
   short_directive: Do not mutate module-level state through global; pass state explicitly or keep it in an object with a clear owner.
   applies_when: {field: project.languages, operator: contains, value: python}
   enforcement: {mode: warn}
+  sources:
+    - {framework: CWE, reference: CWE-1108 Excessive Reliance on Global Variables, url: "https://cwe.mitre.org/data/definitions/1108.html"}
   checks:
     - {validator: semgrep.local, config: {ruleset: uesh-python-engineering, rule_ids: [uesh.python.global-mutation]}, required: true}
   guides: [KB-OOP-SOLID]
@@ -141,6 +149,8 @@
   priority: 40
   short_directive: Give each class and module one reason to change; split code that mixes unrelated responsibilities such as business rules and persistence.
   enforcement: {mode: warn}
+  sources:
+    - {framework: SOLID principles, reference: Single Responsibility Principle, url: "https://blog.cleancoder.com/uncle-bob/2014/05/08/SingleReponsibilityPrinciple.html"}
   guides: [KB-OOP-SOLID]
   tags: [oop, solid, srp]
 - public_id: ENG-OOP-005
@@ -150,6 +160,8 @@
   priority: 40
   short_directive: Business logic receives its collaborators (repositories, clients, clocks) through its constructor or parameters instead of constructing them, so they can be substituted in tests.
   enforcement: {mode: warn}
+  sources:
+    - {framework: SOLID principles, reference: Dependency Inversion and Dependency Injection, url: "https://martinfowler.com/articles/injection.html"}
   guides: [KB-OOP-SOLID]
   tags: [oop, solid, dip, testability]
 - public_id: ENG-OOP-006
@@ -159,6 +171,8 @@
   priority: 35
   short_directive: Inherit only for a true substitutable is-a relationship; otherwise compose and delegate, and avoid hierarchies deeper than two levels.
   enforcement: {mode: warn}
+  sources:
+    - {framework: "Design Patterns (Gamma, Helm, Johnson, Vlissides, 1994)", reference: Favor object composition over class inheritance}
   guides: [KB-OOP-SOLID]
   tags: [oop, solid, lsp]
 - public_id: ENG-API-008
@@ -243,6 +257,9 @@
       - {field: project.database, operator: exists}
       - {field: project.frameworks, operator: contains_any, value: [sqlalchemy, sqlmodel, django, alembic, peewee, tortoise, prisma, typeorm, sequelize, drizzle, knex]}
   enforcement: {mode: review}
+  sources:
+    - {framework: "Codd, Further Normalization of the Data Base Relational Model (1971)", reference: Third normal form}
+    - {framework: PostgreSQL documentation, reference: Constraints, url: "https://www.postgresql.org/docs/current/ddl-constraints.html"}
   guides: [KB-DATABASE]
   tags: [database, normalization, schema]
 - public_id: ENG-DB-002
@@ -312,6 +329,9 @@
           - {field: project.database, operator: exists}
           - {field: project.frameworks, operator: contains_any, value: [sqlalchemy, sqlmodel, django, alembic, peewee, tortoise]}
   enforcement: {mode: warn}
+  sources:
+    - {framework: PostgreSQL documentation, reference: SELECT, url: "https://www.postgresql.org/docs/current/sql-select.html"}
+    - {framework: CWE, reference: CWE-213 Exposure of Sensitive Information Due to Incompatible Policies, url: "https://cwe.mitre.org/data/definitions/213.html"}
   checks:
     - {validator: semgrep.local, config: {ruleset: uesh-python-database, rule_ids: [uesh.python.select-star]}, required: true}
   guides: [KB-DATABASE]
@@ -350,3 +370,170 @@
   sources:
     - {framework: PostgreSQL documentation, reference: "11 Indexes", url: "https://www.postgresql.org/docs/current/indexes.html"}
   tags: [database, performance, indexes]
+
+# ---- System design: scaling, load balancing and resilience (added 2026-12-24). Sources referenced, not copied.
+
+- public_id: ENG-SYS-001
+  category: engineering.system_design
+  name: Stateless instances behind the load balancer
+  severity: high
+  priority: 85
+  short_directive: Keep no session, cache or upload that another request depends on in a single instance's memory or disk; put shared state in the database, a shared cache or object storage, so any instance can serve any request and the load balancer needs no sticky sessions.
+  rationale: Instance-local state breaks when the load balancer routes the next request elsewhere, and makes scaling out, restarts and deploys lose user data.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: review, mandatory: false, waivable: true}
+  guides: [KB-SYSTEM-DESIGN]
+  sources:
+    - {framework: The Twelve-Factor App, reference: "VI. Processes", url: "https://12factor.net/processes"}
+    - {framework: AWS Well-Architected Framework, reference: Reliability pillar, url: "https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/welcome.html"}
+  tags: [scalability, load-balancing, stateless]
+
+- public_id: ENG-SYS-002
+  category: engineering.system_design
+  name: Liveness and readiness health checks
+  severity: medium
+  priority: 75
+  short_directive: Expose a cheap liveness endpoint that only shows the process is responsive and a readiness endpoint that checks required dependencies, point the load balancer at readiness, and never put authentication or heavy work on either.
+  rationale: The load balancer can only route around a broken instance if it can tell that it is broken; a liveness check that calls the database restarts healthy instances during a database outage.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: review, mandatory: false, waivable: true}
+  guides: [KB-SYSTEM-DESIGN]
+  sources:
+    - {framework: Kubernetes documentation, reference: "Liveness, readiness and startup probes", url: "https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/"}
+    - {framework: Google SRE book, reference: Load Balancing in the Datacenter, url: "https://sre.google/sre-book/load-balancing-datacenter/"}
+  tags: [health-checks, load-balancing]
+
+- public_id: ENG-SYS-003
+  category: engineering.system_design
+  name: Graceful shutdown and connection draining
+  severity: medium
+  priority: 72
+  short_directive: On SIGTERM, fail the readiness check, stop accepting new work, finish in-flight requests and jobs within a deadline shorter than the platform's kill timeout, then close connections and exit.
+  rationale: Instances are stopped on every deploy and scale-in; without draining, users see errors and jobs are cut off half-done.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: review, mandatory: false, waivable: true}
+  guides: [KB-SYSTEM-DESIGN]
+  sources:
+    - {framework: The Twelve-Factor App, reference: "IX. Disposability", url: "https://12factor.net/disposability"}
+  tags: [shutdown, deploys, load-balancing]
+
+- public_id: ENG-SYS-004
+  category: engineering.system_design
+  name: Never block the event loop
+  severity: medium
+  priority: 74
+  short_directive: In async code, await non-blocking APIs (asyncio.sleep, async HTTP and database clients) and move unavoidable blocking or CPU-heavy work to a thread or process pool.
+  rationale: One blocking call in an async handler stalls every request on that worker, so throughput collapses under load.
+  applies_when: {field: project.languages, operator: contains, value: python}
+  enforcement: {mode: warn, mandatory: false, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-engineering, rule_ids: [uesh.python.blocking-call-in-async]}, required: true}
+  guides: [KB-SYSTEM-DESIGN]
+  sources:
+    - {framework: Python documentation, reference: Developing with asyncio, url: "https://docs.python.org/3/library/asyncio-dev.html"}
+  technologies: [python, asyncio]
+  tags: [async, performance]
+  examples:
+    - {kind: bad, language: python, code: "async def handler():\n    time.sleep(1)\n    return requests.get(url, timeout=5).json()"}
+    - {kind: good, language: python, code: "async def handler():\n    await asyncio.sleep(1)\n    async with httpx.AsyncClient(timeout=5) as c:\n        return (await c.get(url)).json()"}
+
+- public_id: ENG-SYS-005
+  category: engineering.system_design
+  name: Configuration from the environment
+  severity: medium
+  priority: 70
+  short_directive: Read hosts, ports, URLs, credentials and feature flags from environment variables or a config service validated at startup; build one artifact and promote it unchanged through every environment.
+  rationale: Hardcoded endpoints force rebuilds per environment and point staging code at production systems by mistake.
+  enforcement: {mode: review, mandatory: false, waivable: true}
+  guides: [KB-SYSTEM-DESIGN]
+  sources:
+    - {framework: The Twelve-Factor App, reference: "III. Config", url: "https://12factor.net/config"}
+  tags: [configuration, deploys]
+
+- public_id: ENG-SYS-006
+  category: engineering.system_design
+  name: Contain failures with timeouts, circuit breakers and backpressure
+  severity: medium
+  priority: 78
+  short_directive: Give every dependency call a timeout and a retry budget, stop calling a failing dependency with a circuit breaker, isolate pools per dependency, bound every queue, and shed or reject excess load early instead of queueing it.
+  rationale: Without limits, one slow dependency fills every worker and queue, and the failure cascades through the whole system.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: review, mandatory: false, waivable: true}
+  guides: [KB-SYSTEM-DESIGN, KB-BACKEND-API]
+  sources:
+    - {framework: Google SRE book, reference: Addressing Cascading Failures, url: "https://sre.google/sre-book/addressing-cascading-failures/"}
+    - {framework: Google SRE book, reference: Handling Overload, url: "https://sre.google/sre-book/handling-overload/"}
+  tags: [resilience, circuit-breaker, backpressure]
+
+- public_id: ENG-SYS-007
+  category: engineering.system_design
+  name: Caches with expiry, scoped keys and stampede protection
+  severity: medium
+  priority: 65
+  short_directive: Give every cache entry a TTL and an invalidation path, include the user or tenant in keys for private data, never cache authorisation decisions longer than the permission can change, and protect hot keys from stampedes with request coalescing or jittered expiry.
+  rationale: Caches without these rules serve stale or another user's data and can collapse the database when a hot key expires.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: review, mandatory: false, waivable: true}
+  guides: [KB-SYSTEM-DESIGN]
+  sources:
+    - {framework: AWS Well-Architected Framework, reference: Performance efficiency pillar, url: "https://docs.aws.amazon.com/wellarchitected/latest/performance-efficiency-pillar/welcome.html"}
+  tags: [caching, performance]
+
+- public_id: ENG-SYS-008
+  category: engineering.system_design
+  name: Connection pools sized for every instance
+  severity: medium
+  priority: 68
+  short_directive: Use a bounded connection pool per process with an acquire timeout, and size it so instances x workers x pool size stays below the database's connection limit at the maximum scale-out, or put a connection pooler in front of the database.
+  rationale: Scaling out multiplies connections; past the database limit, new instances make the whole system fail instead of faster.
+  applies_when: {field: project.database, operator: exists}
+  enforcement: {mode: review, mandatory: false, waivable: true}
+  guides: [KB-SYSTEM-DESIGN, KB-DATABASE]
+  sources:
+    - {framework: PostgreSQL documentation, reference: max_connections, url: "https://www.postgresql.org/docs/current/runtime-config-connection.html"}
+  tags: [database, scalability, pooling]
+
+- public_id: ENG-SYS-009
+  category: engineering.system_design
+  name: Observable services
+  severity: medium
+  priority: 66
+  short_directive: Emit structured logs with a request or correlation ID passed through every service, export rate, error and duration metrics per endpoint, propagate trace context on outbound calls, and alert on service level objectives rather than on single errors.
+  rationale: Behind a load balancer one request touches many instances; without correlation and metrics you cannot find which one failed or why it is slow.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: review, mandatory: false, waivable: true}
+  guides: [KB-SYSTEM-DESIGN]
+  sources:
+    - {framework: Google SRE book, reference: Monitoring Distributed Systems, url: "https://sre.google/sre-book/monitoring-distributed-systems/"}
+    - {framework: OpenTelemetry, reference: Context propagation, url: "https://opentelemetry.io/docs/concepts/context-propagation/"}
+    - {framework: The Twelve-Factor App, reference: "XI. Logs", url: "https://12factor.net/logs"}
+  tags: [observability, logging, metrics, tracing]
+
+- public_id: ENG-SYS-010
+  category: engineering.system_design
+  name: Slow work goes to a queue
+  severity: medium
+  priority: 62
+  short_directive: Move work that can take longer than the request timeout, such as email, reports, imports and third-party calls, to a durable queue processed by workers with idempotent handlers, bounded retries with backoff and a dead-letter queue.
+  rationale: Long requests hold connections at the load balancer, time out, get retried by clients and run twice.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: review, mandatory: false, waivable: true}
+  guides: [KB-SYSTEM-DESIGN]
+  sources:
+    - {framework: AWS Well-Architected Framework, reference: Reliability pillar, url: "https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/welcome.html"}
+  tags: [queues, async, reliability]
+
+- public_id: ENG-SYS-011
+  category: engineering.system_design
+  name: No single point of failure for high-risk systems
+  severity: high
+  priority: 80
+  short_directive: Run at least two instances of every stateless tier behind a load balancer across separate failure domains, use a replicated database with tested failover and restorable backups, and write down the recovery time and recovery point objectives.
+  rationale: Any component with one copy turns its failure, maintenance or deploy into a full outage.
+  applies_when: {field: project.risk_level, operator: gte, value: high}
+  enforcement: {mode: review, mandatory: false, waivable: true}
+  guides: [KB-SYSTEM-DESIGN]
+  sources:
+    - {framework: AWS Well-Architected Framework, reference: Reliability pillar, url: "https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/welcome.html"}
+    - {framework: Google SRE book, reference: Load Balancing at the Frontend, url: "https://sre.google/sre-book/load-balancing-frontend/"}
+  tags: [redundancy, high-availability, disaster-recovery]

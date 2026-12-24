@@ -20,6 +20,8 @@ RULESETS = REPO / "src" / "uesh_cli" / "rulesets"
 @pytest.mark.parametrize("ruleset, fixture, suffix", [
     ("uesh-python-engineering", "engineering_patterns.py.txt", ".py"),
     ("uesh-python-database", "database_patterns.py.txt", ".py"),
+    ("uesh-python-engineering", "system_design_patterns.py.txt", ".py"),
+    ("uesh-python-security", "web_security_patterns.py.txt", ".py"),
 ])
 def test_ruleset_matches_annotated_fixture(tmp_path, ruleset, fixture, suffix):
     src = REPO / "tests" / "fixtures" / "semgrep" / fixture

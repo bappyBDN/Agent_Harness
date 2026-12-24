@@ -2,3 +2,4 @@
 - {public_id: KB-BACKEND-API, collection: engineering, title: "Backend and REST API engineering", file: backend-api.md, license: Apache-2.0, tags: [backend, api, rest, reliability]}
 - {public_id: KB-OOP-SOLID, collection: engineering, title: "Object-oriented design and SOLID, pragmatically", file: oop-solid.md, license: Apache-2.0, tags: [oop, solid, design]}
 - {public_id: KB-DATABASE, collection: engineering, title: "Database design: normalization, relationships and ACID", file: database.md, license: Apache-2.0, tags: [database, normalization, transactions, acid]}
+- {public_id: KB-SYSTEM-DESIGN, collection: engineering, title: "System design: scaling, load balancing and resilience", file: system-design.md, license: Apache-2.0, tags: [system-design, load-balancing, scalability, resilience]}

@@ -9,6 +9,7 @@ from fastapi import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .db import utcnow
 from .deps import Actor
 from .errors import ApiError
 from .models import KnowledgeCollection, KnowledgeDocument, Rule, RuleCategory, RulePack, Agent, User
@@ -148,3 +149,96 @@ def reassign_seed_drafts(db: Session) -> dict[str, int]:
     db.flush()
     audit.record(db, action="seed.drafts_reassigned", entity_type="user", entity_id=str(system.id), details=moved)
     return moved
+
+
+def approve_curated(db: Session, reviewer_email: str, *, release: bool = True) -> dict[str, object]:
+    """Approve the curated UESH content shipped in seed/, as the named reviewer, and queue a signed release.
+
+    This is an explicit operator decision (run by `uesh-admin approve-curated` or by `bootstrap` when
+    UESH_APPROVE_CURATED is true), recorded per version in `approvals` and in the audit log under the reviewer's
+    name. It only touches versions that the system account authored and nobody has edited; anything a person
+    wrote or changed still needs a normal review. The release candidate is created by the system account and
+    approved by the reviewer, so creator and approver stay different people.
+    """
+    from . import audit
+    from .models import (
+        AgentVersion,
+        AuditLog,
+        KnowledgeDocumentVersion,
+        PublishJob,
+        RulePackVersion,
+        RuleVersion,
+    )
+    from .services import releases as rel
+    from .services.artifacts import agent_hash, document_hash, pack_hash, rule_hash
+    from .services.lifecycle import latest_approved, record_decision
+
+    reviewer = db.execute(select(User).where(User.email == reviewer_email.strip().lower())).scalar_one_or_none()
+    if reviewer is None or reviewer.status != "active":
+        raise ValueError(f"reviewer {reviewer_email} does not exist or is disabled")
+    if not {"owner", "security_reviewer"} & set(reviewer.role_keys):
+        raise ValueError(f"{reviewer_email} needs the owner or security_reviewer role to approve content")
+    system = db.execute(select(User).where(User.email == ensure_seed_author(db))).scalar_one()
+    if reviewer.id == system.id:
+        raise ValueError("the system account cannot approve its own content")
+    note = "Curated UESH content approved at install by the operator (approve-curated)"
+    now = utcnow()
+    kinds = (("document", KnowledgeDocumentVersion, lambda v: v.document.public_id, document_hash),
+             ("rule", RuleVersion, lambda v: v.rule.public_id, rule_hash),
+             ("pack", RulePackVersion, lambda v: v.pack.key, pack_hash),
+             ("agent", AgentVersion, lambda v: v.agent.key, agent_hash))
+    approved: dict[str, int] = {}
+    skipped: list[str] = []
+    for entity_type, model, label, compute in kinds:
+        edited = set(db.execute(select(AuditLog.entity_id).where(
+            AuditLog.entity_type == entity_type, AuditLog.action.in_(
+                (f"{entity_type}.updated", f"{entity_type}.version_edited", f"{entity_type}.draft_saved")))).scalars())
+        count = 0
+        for v in db.execute(select(model).where(model.state.in_(("draft", "in_review")),
+                                                model.authored_by == system.id)).scalars().all():
+            name = label(v)
+            if name in edited:
+                skipped.append(f"{entity_type} {name} (edited by a person; review it in the panel)")
+                continue
+            if entity_type == "pack" and any(i.rule_version.state != "approved" for i in v.items):
+                skipped.append(f"pack {name} (contains rules that are not approved)")
+                continue
+            if entity_type == "agent":
+                pending = [k for k in v.pack_keys if not latest_approved(
+                    db.execute(select(RulePack).where(RulePack.key == k)).scalar_one().versions)]
+                if pending:
+                    skipped.append(f"agent {name} (uses packs that are not approved: {', '.join(pending)})")
+                    continue
+            h = compute(v)
+            if v.state == "in_review" and v.content_hash and v.content_hash != h:
+                skipped.append(f"{entity_type} {name} (content changed after submission)")
+                continue
+            v.content_hash, v.state, v.submitted_at = h, "approved", v.submitted_at or now
+            v.revision += 1
+            record_decision(db, v, "approved", reviewer.id, h, note)
+            audit.record(db, action=f"{entity_type}.approved", actor=reviewer, entity_type=entity_type,
+                         entity_id=name, request_id="approve-curated",
+                         details={"version": v.version_no, "content_hash": h, "note": note})
+            count += 1
+        approved[entity_type] = count
+        db.flush()
+    result: dict[str, object] = {"approved": approved, "skipped": skipped, "release": None}
+    if release and (sum(approved.values()) or rel.latest_published(db) is None):
+        has_pack = any(latest_approved(p.versions) for p in db.execute(select(RulePack)).scalars())
+        if has_pack:
+            try:
+                r = rel.build_candidate(db, system.id, "Curated UESH content (approve-curated)")
+            except ApiError as exc:
+                raise ValueError(f"{exc.message}: {exc.details}") from None
+            r.state = "approved"
+            record_decision(db, r, "approved", reviewer.id, r.snapshot_hash, note)
+            job = PublishJob(release_id=r.id, idempotency_key=f"publish:{r.id}:approve-curated",
+                             requested_by=reviewer.id)
+            r.state = "publishing"
+            db.add(job)
+            audit.record(db, action="release.approved", actor=reviewer, entity_type="release",
+                         entity_id=r.release_key, request_id="approve-curated",
+                         details={"snapshot_hash": r.snapshot_hash, "created_by": "system"})
+            result["release"] = r.release_key
+    db.flush()
+    return result

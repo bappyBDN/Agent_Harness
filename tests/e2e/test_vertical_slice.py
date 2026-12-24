@@ -89,6 +89,24 @@ def _approve_everything(reviewer):
                              json={"decision": "approved", "content_hash": v["content_hash"], "note": "seed review"}))
 
 
+SEED_COUNTS = {"rules": 68, "packs": 9, "agents": 5, "guides": 13}
+
+
+def approve_packs_and_agents(author, reviewer):
+    """Approve every seeded pack, then every agent (agents may pin only approved packs)."""
+    from ..api.helpers import approve_pack
+
+    packs = ok(author.get("/packs"))
+    for p in (packs["items"] if isinstance(packs, dict) else packs):
+        approve_pack(author, reviewer, p["key"])
+    agents = ok(author.get("/agents"))
+    for a in (agents["items"] if isinstance(agents, dict) else agents):
+        v = ok(author.get(f"/agents/{a['key']}"))["versions"][0]
+        v = ok(author.post(f"/agents/{a['key']}/versions/1/submit", json={"revision": v["revision"]}))["versions"][0]
+        ok(reviewer.post(f"/agents/{a['key']}/versions/1/review",
+                         json={"decision": "approved", "content_hash": v["content_hash"]}))
+
+
 def _submit_all(author, kind):
     if kind == "documents":
         for d in ok(author.get("/knowledge/documents", params={"page_size": 100}))["items"]:
@@ -110,25 +128,17 @@ def test_admin_to_local_check_vertical_slice(login, settings, tmp_path):
     with dbmod.session_factory()() as s:
         summary = load_seeds(s, [REPO / "seed" / "security", REPO / "seed" / "engineering"], "author@example.test")
         s.commit()
-    assert summary["rules"] == 43 and summary["documents"] == 10 and summary["agents"] == 4
+    assert (summary["rules"], summary["documents"], summary["agents"]) == (
+        SEED_COUNTS["rules"], SEED_COUNTS["guides"], SEED_COUNTS["agents"])
     _submit_all(author, "documents")
     _approve_everything(reviewer)
     _submit_all(author, "rules")
     _approve_everything(reviewer)
-    from ..api.helpers import approve_pack
-
-    for key in ("security-baseline", "security-web-api", "security-saas", "security-ai", "engineering-backend-api",
-                "engineering-oop", "engineering-database"):
-        approve_pack(author, reviewer, key)
-    for key in ("security-agent", "backend-api-agent", "oop-agent", "database-agent"):
-        agent = ok(author.get(f"/agents/{key}"))["versions"][0]
-        agent = ok(author.post(f"/agents/{key}/versions/1/submit", json={"revision": agent["revision"]}))
-        ok(reviewer.post(f"/agents/{key}/versions/1/review",
-                         json={"decision": "approved", "content_hash": agent["versions"][0]["content_hash"]}))
+    approve_packs_and_agents(author, reviewer)
 
     # ---- 2. release: candidate -> independent approval -> publish to signed git registry
     cand = ok(releaser.post("/releases", json={"notes": "pilot"}), 201)
-    assert cand["counts"] == {"rules": 43, "packs": 7, "agents": 4, "guides": 10, "exceptions": 0}
+    assert cand["counts"] == {**SEED_COUNTS, "exceptions": 0}
     ok(reviewer.post(f"/releases/{cand['id']}/review", json={"decision": "approved",
                                                             "snapshot_hash": cand["snapshot_hash"]}))
     ok(releaser.post(f"/releases/{cand['id']}/publish", headers={"Idempotency-Key": "pilot-publish-1"}), 202)

@@ -1,7 +1,7 @@
 - key: security-agent
   name: UESH Security Agent
   role: security
-  pack_keys: [security-baseline, security-web-api, security-saas, security-ai]
+  pack_keys: [security-baseline, security-web-api, security-saas, security-ai, security-data-protection]
   collection_keys: [security]
   allowed_tools: [read_files, read_diff, run_registered_checks, propose_edits, search_knowledge, write_report]
   review_stages: [plan, review, verify]

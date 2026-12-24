@@ -290,3 +290,250 @@
   sources:
     - {framework: OWASP Top 10 for Agentic Applications 2026, reference: ASI01, url: "https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/", license: CC-BY-SA-4.0}
   tags: [ai, agents, prompt-injection]
+
+# ---- Web, API and data-protection rules (added 2026-12-24). Sources are referenced, never copied.
+
+- public_id: SEC-AUTHN-001
+  category: security.authentication
+  name: Brute-force resistant authentication
+  severity: high
+  priority: 92
+  short_directive: Rate-limit and progressively slow login, password reset and MFA endpoints per account and per source, return the same generic error for unknown users and wrong passwords, and require MFA for administrative accounts.
+  rationale: Credential stuffing and password spraying succeed against endpoints that answer fast, forever and differently for valid users.
+  applies_when: {field: project.has_auth, operator: eq, value: true}
+  enforcement: {mode: review, mandatory: true, waivable: true}
+  guides: [KB-WEB-SECURITY]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-V6 Authentication, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+    - {framework: OWASP API Security Top 10 2023, reference: API2:2023 Broken Authentication, url: "https://owasp.org/API-Security/editions/2023/en/0xa2-broken-authentication/", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: CWE-307, url: "https://cwe.mitre.org/data/definitions/307.html"}
+  tags: [authentication, brute-force, mfa]
+
+- public_id: SEC-SESSION-001
+  category: security.authentication
+  name: Secure session cookies
+  severity: high
+  priority: 90
+  short_directive: Set session cookies with Secure, HttpOnly and SameSite stated explicitly, issue a new session ID at login and privilege change, and expire sessions on the server after idle and absolute timeouts.
+  rationale: Cookies without these flags leak over plain HTTP, to injected scripts and to cross-site requests; reused session IDs allow session fixation.
+  applies_when: {field: project.has_auth, operator: eq, value: true}
+  enforcement: {mode: block, mandatory: true, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.cookie-missing-flags]}, required: true}
+  guides: [KB-WEB-SECURITY]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-V7 Session Management, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+    - {framework: OWASP Cheat Sheet Series, reference: Session_Management_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: "CWE-614, CWE-1004", url: "https://cwe.mitre.org/data/definitions/614.html"}
+  technologies: [python]
+  tags: [session, cookies]
+  examples:
+    - {kind: bad, language: python, code: "response.set_cookie(\"session\", token)"}
+    - {kind: good, language: python, code: "response.set_cookie(\"session\", token, secure=True, httponly=True, samesite=\"strict\", max_age=3600)"}
+
+- public_id: SEC-CORS-001
+  category: security.request
+  name: Explicit CORS origins, never a wildcard with credentials
+  severity: high
+  priority: 88
+  short_directive: Allow cross-origin requests only from an explicit list of trusted origins; never combine a wildcard or reflected origin with credentials.
+  rationale: A wildcard or reflected origin with credentials lets any website read authenticated responses on behalf of your users.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: block, mandatory: true, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.cors-wildcard-credentials]}, required: true}
+  guides: [KB-WEB-SECURITY]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-V3 Web Frontend Security, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: CWE-942, url: "https://cwe.mitre.org/data/definitions/942.html"}
+  technologies: [python]
+  tags: [cors, browser]
+  examples:
+    - {kind: bad, language: python, code: "app.add_middleware(CORSMiddleware, allow_origins=[\"*\"], allow_credentials=True)"}
+    - {kind: good, language: python, code: "app.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins, allow_credentials=True)"}
+
+- public_id: SEC-HEADERS-001
+  category: security.configuration
+  name: Security headers on every response
+  severity: medium
+  priority: 70
+  short_directive: Send Strict-Transport-Security, a restrictive Content-Security-Policy, X-Content-Type-Options nosniff, a frame-ancestors policy and a Referrer-Policy from the app or the load balancer, and keep them under test.
+  rationale: These headers turn whole classes of attacks (downgrade, script injection, MIME sniffing, clickjacking) into blocked requests.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: review, mandatory: false, waivable: true}
+  guides: [KB-WEB-SECURITY]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-V3 Web Frontend Security, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+    - {framework: OWASP Secure Headers Project, reference: HTTP headers, url: "https://owasp.org/www-project-secure-headers/", license: CC-BY-SA-4.0}
+  tags: [headers, hsts, csp]
+
+- public_id: SEC-UPLOAD-001
+  category: security.request
+  name: Safe file uploads
+  severity: high
+  priority: 85
+  short_directive: Limit upload size, allow only expected types checked by content not by name, store files under generated names outside the web root or in object storage, and never execute or render them as trusted content.
+  rationale: Uploads are a direct path to stored XSS, path traversal, denial of service and remote code execution.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: review, mandatory: false, waivable: true}
+  guides: [KB-WEB-SECURITY]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-V5 File Handling, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+    - {framework: OWASP Cheat Sheet Series, reference: File_Upload_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: CWE-434, url: "https://cwe.mitre.org/data/definitions/434.html"}
+  tags: [uploads, files]
+
+- public_id: SEC-PATH-001
+  category: security.injection
+  name: No user input in file system paths
+  severity: high
+  priority: 89
+  short_directive: Map user input to files through an ID lookup or an allowlist; if a path must be built, resolve it and confirm it stays inside the intended base directory before opening it.
+  rationale: 'Sequences such as ../ and absolute paths in user input read or overwrite arbitrary files (path traversal).'
+  enforcement: {mode: review, mandatory: true, waivable: true}
+  guides: [KB-WEB-SECURITY]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-V5 File Handling, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: CWE-22, url: "https://cwe.mitre.org/data/definitions/22.html"}
+  tags: [path-traversal, files]
+  examples:
+    - {kind: bad, language: python, code: "open(os.path.join(UPLOADS, request.args[\"name\"]))"}
+    - {kind: good, language: python, code: "p = (UPLOADS / name).resolve()\nif not p.is_relative_to(UPLOADS.resolve()):\n    raise PermissionError(name)"}
+
+- public_id: SEC-REDIRECT-001
+  category: security.request
+  name: No open redirects
+  severity: medium
+  priority: 68
+  short_directive: Redirect only to relative paths or to hosts on an explicit allowlist; never to a URL taken unchecked from the request.
+  rationale: Open redirects make phishing links look trustworthy and can leak OAuth codes and tokens.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: warn, mandatory: false, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.open-redirect]}, required: true}
+  guides: [KB-WEB-SECURITY]
+  sources:
+    - {framework: OWASP Cheat Sheet Series, reference: Unvalidated_Redirects_and_Forwards_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: CWE-601, url: "https://cwe.mitre.org/data/definitions/601.html"}
+  technologies: [python]
+  tags: [redirect]
+
+- public_id: SEC-MASS-001
+  category: security.authorization
+  name: Bind only allowed fields from requests
+  severity: high
+  priority: 87
+  short_directive: Validate request bodies into input schemas that list exactly the fields a caller may set; never build or update models from the whole request body, and never accept role, owner, price or status fields from clients that may not change them.
+  rationale: Mass assignment lets a caller set fields such as is_admin or price simply by adding them to the request.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: block, mandatory: false, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.mass-assignment]}, required: true}
+  guides: [KB-WEB-SECURITY]
+  sources:
+    - {framework: OWASP API Security Top 10 2023, reference: API3:2023 Broken Object Property Level Authorization, url: "https://owasp.org/API-Security/editions/2023/en/0xa3-broken-object-property-level-authorization/", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: CWE-915, url: "https://cwe.mitre.org/data/definitions/915.html"}
+  technologies: [python]
+  tags: [mass-assignment, authorization, api]
+  examples:
+    - {kind: bad, language: python, code: "user = User(**request.get_json())"}
+    - {kind: good, language: python, code: "body = UserCreate.model_validate(request.get_json())  # name, email only\nuser = User(name=body.name, email=body.email)"}
+
+- public_id: SEC-RATE-001
+  category: security.request
+  name: Limit resource consumption per client
+  severity: high
+  priority: 86
+  short_directive: Enforce rate limits and quotas per client or API key at the edge or gateway, cap request body size, page size, upload size and query cost, and answer excess with 429 and Retry-After.
+  rationale: Unbounded requests exhaust CPU, memory, database connections and paid third-party calls; one client can take the service down for everyone.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: review, mandatory: true, waivable: true}
+  guides: [KB-WEB-SECURITY]
+  sources:
+    - {framework: OWASP API Security Top 10 2023, reference: API4:2023 Unrestricted Resource Consumption, url: "https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: CWE-770, url: "https://cwe.mitre.org/data/definitions/770.html"}
+  tags: [rate-limit, dos, api]
+
+- public_id: SEC-PROXY-001
+  category: security.request
+  name: Trust proxy headers only from your own load balancer
+  severity: medium
+  priority: 72
+  short_directive: Derive the client IP, scheme and host from X-Forwarded-* only through proxy-aware middleware configured with your load balancer's addresses, and have the load balancer overwrite, not append to, those headers.
+  rationale: Clients can send any X-Forwarded-For value; trusting it bypasses IP rate limits, allowlists and audit trails.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: warn, mandatory: false, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.proxy-header-trust]}, required: true}
+  guides: [KB-WEB-SECURITY]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-V4 API and Web Service, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: CWE-348, url: "https://cwe.mitre.org/data/definitions/348.html"}
+  technologies: [python]
+  tags: [proxy, load-balancer, ip]
+
+- public_id: SEC-ERROR-001
+  category: security.logging
+  name: Generic errors to clients, details in server logs
+  severity: medium
+  priority: 66
+  short_directive: Return generic error messages with a request ID to clients and keep exception text, stack traces, SQL and file paths in server-side logs only.
+  rationale: Internal error details tell attackers your stack, versions, queries and file layout.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: warn, mandatory: false, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.error-detail-leak]}, required: true}
+  guides: [KB-WEB-SECURITY]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-V16 Security Logging and Error Handling, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: CWE-209, url: "https://cwe.mitre.org/data/definitions/209.html"}
+  technologies: [python]
+  tags: [errors, information-disclosure]
+
+- public_id: SEC-AUDIT-001
+  category: security.logging
+  name: Log security events
+  severity: medium
+  priority: 64
+  short_directive: Record logins, failed logins, permission denials, privilege and role changes and administrative actions with who, what, when and from where, in a store that ordinary application code cannot alter, and alert on bursts of failures.
+  rationale: Without security events, attacks go unnoticed and incidents cannot be investigated.
+  applies_when: {field: project.has_auth, operator: eq, value: true}
+  enforcement: {mode: review, mandatory: false, waivable: true}
+  guides: [KB-WEB-SECURITY, KB-SECURE-CONFIG]
+  sources:
+    - {framework: OWASP Top 10 2021, reference: "A09:2021 Security Logging and Monitoring Failures", url: "https://owasp.org/Top10/A09_2021-Security_Logging_and_Monitoring_Failures/", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: CWE-778, url: "https://cwe.mitre.org/data/definitions/778.html"}
+  tags: [audit, logging, monitoring]
+
+- public_id: SEC-PII-001
+  category: security.data_protection
+  name: Minimise and protect personal data
+  severity: high
+  priority: 91
+  short_directive: Collect only the personal data a feature needs, encrypt it in transit and at rest, restrict access by role, keep it out of logs, analytics and test fixtures, and support export and deletion within a defined retention period.
+  rationale: Personal data is the asset attackers want most, and laws such as the GDPR require minimisation, security of processing and erasure.
+  applies_when: {field: project.handles_pii, operator: eq, value: true}
+  enforcement: {mode: review, mandatory: true, waivable: true}
+  guides: [KB-DATA-PROTECTION]
+  sources:
+    - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-V14 Data Protection, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
+    - {framework: GDPR, reference: "Art. 5(1)(c), Art. 17, Art. 32", url: "https://eur-lex.europa.eu/eli/reg/2016/679/oj"}
+  tags: [pii, privacy, gdpr]
+
+- public_id: SEC-PAY-001
+  category: security.data_protection
+  name: Never store card numbers or security codes
+  severity: critical
+  priority: 99
+  short_directive: Take card details only through your payment provider's hosted fields or SDK, keep only its token and the last four digits, never store or log full card numbers or security codes, and verify payment webhooks by signature.
+  rationale: Stored card data makes you a breach target and puts the whole system in PCI DSS scope; security codes may never be stored after authorisation.
+  applies_when: {field: project.has_payments, operator: eq, value: true}
+  enforcement: {mode: block, mandatory: true, waivable: false}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.card-data-storage]}, required: true}
+  guides: [KB-DATA-PROTECTION]
+  sources:
+    - {framework: PCI DSS v4.0, reference: Requirement 3 (protect stored account data), url: "https://www.pcisecuritystandards.org/"}
+    - {framework: OWASP Cheat Sheet Series, reference: Third_Party_Payment_Gateway_Integration, url: "https://cheatsheetseries.owasp.org/cheatsheets/Third_Party_Payment_Gateway_Integration_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+  technologies: [python]
+  tags: [payments, pci, cards]

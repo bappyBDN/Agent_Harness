@@ -75,15 +75,16 @@ its permissions or task.
 
 ## Specialist agents: Backend/API, OOP and Database
 
-The Security Agent is one of four agents that ship in Phase 1. All three use the same lifecycle (draft, review by
+The Security Agent is one of five agents that ship. All of them use the same lifecycle (draft, review by
 someone else, release) and the same closed tool list, and all have the same prohibited actions.
 
 | Agent | Role | Packs | What it checks automatically |
 |---|---|---|---|
-| `security-agent` | security | security-baseline, -web-api, -saas, -ai | secrets (gitleaks), injection, TLS, crypto, deserialisation (semgrep + bandit), tenant and authorisation suites (pytest) |
+| `security-agent` | security | security-baseline, -web-api, -saas, -ai, -data-protection | secrets (gitleaks), injection, TLS, crypto, deserialisation (semgrep + bandit), cookie flags, wildcard CORS with credentials, open redirects, mass assignment, error details sent to clients, trusted proxy headers, stored card data (semgrep), tenant and authorisation suites (pytest) |
 | `backend-api-agent` | backend | engineering-backend-api, security-baseline, security-web-api | outbound calls without timeouts (semgrep + bandit B113), swallowed exceptions (semgrep + bandit B110/B112), raw JSON request bodies, verbs in REST paths, GET handlers that change data (semgrep) |
 | `oop-agent` | oop | engineering-oop, security-baseline | mutable default arguments, wildcard imports, `global` mutation (semgrep) |
 | `database-agent` | database | engineering-database, security-baseline | foreign keys without delete behaviour, commits inside loops, autocommit mode, `SELECT *`, empty migration downgrades (semgrep) |
+| `system-design-agent` | system_design | engineering-system-design, security-baseline | blocking calls inside async handlers (semgrep); stateless scaling, health checks, graceful shutdown, failure containment, caching, pool sizing, observability, queues and redundancy are review rules |
 
 How they combine in a project:
 
@@ -94,7 +95,7 @@ How they combine in a project:
   choosing the OOP agent never drops a security directive.
 - `harness check` always evaluates every applicable rule, whichever agent is working.
 
-Engineering rules use `warn` or `review`, are medium or low severity, and are never mandatory. A finding gives WARN, not BLOCKED, and rules
+Engineering rules use `warn` or `review` and are never mandatory. Those with automated checks are medium or low severity. A finding gives WARN, not BLOCKED, and rules
 with only design guidance are reported as UNVERIFIED. These include single responsibility, dependency injection,
 composition, pagination, idempotency, retries, status codes, concurrency tokens, versioning, normalization,
 constraints and indexing. A human or the agent must assess them, and the harness never

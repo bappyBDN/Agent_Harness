@@ -18,7 +18,8 @@ stays quiet.
 
 | Screen | Route | What it does | API |
 |---|---|---|---|
-| Sign in | (unauthenticated) | Email/password; uniform error for wrong user or password | `POST /auth/login` |
+| Sign in | (unauthenticated) | Email/password with show/hide; uniform error for wrong user or password; the path a rule takes (write, review, sign, verify); links to the setup guide in English and Bangla | `POST /auth/login` |
+| Setup guide | `/docs`, `/docs?lang=bn` (public) | Static English/Bangla guide: Docker and venv installs, connecting projects, keys and accounts, team hosting, troubleshooting, with copyable PowerShell and bash commands. Shows placeholders only, never real keys or passwords; makes no API calls | none |
 | Overview | `/` | Live release, real counts, a "needs attention" list linking to queues, rules by severity, recent audit | `GET /dashboard`, `/integrations/registry/status` |
 | Rules | `/rules` | Filter by text, category, severity, state, lifecycle; paginated | `GET /rules` |
 | New rule | `/rules/new` | Full editor (below) plus ID and category | `POST /rules` |
@@ -27,7 +28,7 @@ stays quiet.
 | Document | `/knowledge/:id[/v/:n]` | Markdown editor with live preview; licence, attribution, source; flags; linked rules; review | `/knowledge/documents/...` |
 | Import | `/knowledge/imports` | Upload → preview (errors, flags, hash) → choose items → import as drafts, or discard | `/imports...` |
 | Rule packs | `/packs`, `/packs/:key` | Layered packs pinning rule versions; override can only be stricter (the select offers only stricter modes) | `/packs...` |
-| Agents | `/agents`, `/agents/new`, `/agents/:key` | List of every agent (security, backend/API, OOP, database) with role, packs and approval state. Create form limited to the roles that ship now. Detail: instructions, packs, collections, review stages, allowed tools (closed list), always-prohibited actions, budget, model mode, versions, review, and the rules the agent owns from approved pack versions | `/agents...`, `/agents/{key}/coverage` |
+| Agents | `/agents`, `/agents/new`, `/agents/:key` | List of every agent (security, backend/API, OOP, database, system design) with role, packs and approval state. Create form limited to the roles that ship now. Detail: instructions, packs, collections, review stages, allowed tools (closed list), always-prohibited actions, budget, model mode, versions, review, and the rules the agent owns from approved pack versions | `/agents...`, `/agents/{key}/coverage` |
 | Validators | `/validators` | Read-only catalog: tool, minimum version, settings, limitations, usage | `GET /validators` |
 | Releases | `/releases`, `/releases/:id` | Build candidate; diff from parent; contents; approve the snapshot hash; publish with confirmation; job log with retries; roll back | `/releases...` |
 | Exceptions | `/exceptions` | Request (approved, waivable rules only; ≤ 90 days; path globs); approve/reject with a note; revoke | `/exceptions...` |
@@ -65,7 +66,7 @@ stays quiet.
   through cookie and CSRF enforcement, review of all seed content, a candidate, the release manager being refused
   approval, the reviewer's approval and publication, to the dashboard and audit chain verification.
 - Docker Compose: `scripts/smoke_panel.py` (owner mode) passed through the nginx proxy against the containerised API,
-  worker and PostgreSQL 17: owner bootstrap, new reviewer and release manager, approval of 10 guides, 43 rules,
-  7 packs and 4 agents, signed publication, and the agents' rule coverage. CI repeats this on every push.
+  worker and PostgreSQL 17: owner bootstrap, new reviewer and release manager, approval of 13 guides, 68 rules,
+  9 packs and 5 agents, signed publication, and the agents' rule coverage. CI repeats this on every push.
 - **Not done:** a browser-driven UI test. The browser automation available here could not reach the local server, so
   no screen was clicked through or screenshotted. A Playwright suite is the next item in the roadmap.

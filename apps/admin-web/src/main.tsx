@@ -1,6 +1,6 @@
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
+import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import "@fontsource/ibm-plex-sans/400.css";
 import "@fontsource/ibm-plex-sans/500.css";
@@ -13,6 +13,7 @@ import { Loading, PageErrorBoundary, Toaster } from "./ui";
 import { DocDetail, DocNew, Imports, KnowledgeList } from "./pages/Knowledge";
 import { AgentDetail, AgentNew, AgentsList, PackDetail, PacksList, ValidatorsPage } from "./pages/Policy";
 import { RuleDetail, RuleNew, RulesList } from "./pages/Rules";
+import { DocsPage } from "./pages/Docs";
 import { AuditPage, ExceptionsPage, Overview, ReleaseDetail, ReleasesList, UsersPage } from "./pages/Governance";
 
 const qc = new QueryClient({
@@ -28,24 +29,50 @@ function Login() {
   const { signIn } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [show, setShow] = useState(false);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   return (
     <div className="login">
-      <aside>
-        <h1>Policy control for engineering and security agents</h1>
-        <p>Author rules, review them, and publish signed releases that every project verifies before its coding agents and checks use them.</p>
+      <aside className="login-story">
+        <div className="login-brand">UESH<span>Universal Engineering and Security Harness</span></div>
+        <div>
+          <h1>Rules your coding agents follow, approved by people and signed before use.</h1>
+          <ol className="chain" aria-label="How a rule reaches your code">
+            <li><b>Write</b>Rules, guides, packs and agents are authored here.</li>
+            <li><b>Review</b>A second person approves every change. Nobody approves their own.</li>
+            <li><b>Sign</b>The worker signs the release and stores it in a git registry.</li>
+            <li className="sealed"><b>Verify</b>Each project checks the signature before its agents and scanners use it.</li>
+          </ol>
+        </div>
+        <p className="login-foot">Open source under the Apache-2.0 licence.</p>
       </aside>
-      <form onSubmit={async (e) => {
-        e.preventDefault(); setBusy(true); setErr("");
-        try { await signIn(email, password); } catch (x) { setErr(errorText(x)); } finally { setBusy(false); }
-      }}>
-        <h2>Sign in</h2>
-        <label className="field"><span>Email</span><input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus /></label>
-        <label className="field"><span>Password</span><input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
-        {err && <div className="notice error" role="alert">{err}</div>}
-        <button className="btn primary" disabled={busy}>{busy ? "Signing in..." : "Sign in"}</button>
-      </form>
+      <main className="login-main">
+        <form className="login-card" onSubmit={async (e) => {
+          e.preventDefault(); setBusy(true); setErr("");
+          try { await signIn(email, password); } catch (x) { setErr(errorText(x)); } finally { setBusy(false); }
+        }}>
+          <h2>Sign in to the policy panel</h2>
+          <p className="muted small">Accounts are created by the owner. There is no public sign-up.</p>
+          <label className="field"><span>Email</span><input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus /></label>
+          <label className="field"><span>Password</span>
+            <span className="pw">
+              <input type={show ? "text" : "password"} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+              <button type="button" className="btn small" aria-pressed={show} onClick={() => setShow(!show)}>{show ? "Hide" : "Show"}</button>
+            </span>
+          </label>
+          {err && <div className="notice error" role="alert">{err}</div>}
+          <button className="btn primary" disabled={busy}>{busy ? "Signing in..." : "Sign in"}</button>
+        </form>
+        <section className="login-guide" aria-labelledby="guide-h">
+          <h3 id="guide-h">Setting up the harness?</h3>
+          <p>Docker or Python venv, connecting a project, keys and accounts, team hosting and every terminal command.</p>
+          <div className="login-guide-links">
+            <Link to="/docs?lang=en" className="btn">Read the setup guide</Link>
+            <Link to="/docs?lang=bn" className="btn" lang="bn">বাংলায় সেটআপ গাইড</Link>
+          </div>
+        </section>
+      </main>
     </div>
   );
 }
@@ -87,6 +114,7 @@ function Shell() {
       ...(can("audit.read") ? [{ to: "/audit", label: "Audit log" }] : []),
       ...(can("users.manage") ? [{ to: "/users", label: "Users and roles" }] : []),
     ] },
+    { group: "Help", items: [{ to: "/docs", label: "Setup guide" }] },
   ];
   return (
     <div className="shell">
@@ -139,6 +167,8 @@ function Shell() {
 
 function Root() {
   const { me, loading } = useAuth();
+  const location = useLocation();
+  if (location.pathname === "/docs" || location.pathname.startsWith("/docs/")) return <DocsPage signedIn={!!me} />;
   if (loading) return <Loading />;
   return me ? <Shell /> : <Login />;
 }

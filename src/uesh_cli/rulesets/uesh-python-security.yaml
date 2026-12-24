@@ -109,3 +109,103 @@ rules:
     pattern-either:
       - pattern: 'jwt.decode(..., options={..., "verify_signature": False, ...}, ...)'
       - pattern: jwt.decode(..., verify=False, ...)
+
+  - id: uesh.python.cookie-missing-flags
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Set every cookie with explicit secure=, httponly= and samesite= arguments, and never secure=False
+      (SEC-SESSION-001). Defaults differ between frameworks; stating them makes the choice reviewable.
+    pattern-either:
+      - patterns:
+          - pattern: $R.set_cookie(...)
+          - pattern-not: $R.set_cookie(..., secure=$A, ...)
+      - patterns:
+          - pattern: $R.set_cookie(...)
+          - pattern-not: $R.set_cookie(..., httponly=$A, ...)
+      - patterns:
+          - pattern: $R.set_cookie(...)
+          - pattern-not: $R.set_cookie(..., samesite=$A, ...)
+      - pattern: $R.set_cookie(..., secure=False, ...)
+
+  - id: uesh.python.cors-wildcard-credentials
+    languages: [python]
+    severity: ERROR
+    message: >-
+      CORS allows any origin together with credentials, so any website can make authenticated requests as your
+      users (SEC-CORS-001). List the allowed origins explicitly.
+    pattern-either:
+      - pattern: $APP.add_middleware(CORSMiddleware, ..., allow_origins=["*"], ..., allow_credentials=True, ...)
+      - pattern: $APP.add_middleware(CORSMiddleware, ..., allow_credentials=True, ..., allow_origins=["*"], ...)
+      - pattern: $APP.add_middleware(CORSMiddleware, ..., allow_origin_regex=".*", ..., allow_credentials=True, ...)
+      - pattern: $APP.add_middleware(CORSMiddleware, ..., allow_credentials=True, ..., allow_origin_regex=".*", ...)
+      - pattern: CORS($APP, ..., origins="*", ..., supports_credentials=True, ...)
+      - pattern: CORS($APP, ..., supports_credentials=True, ..., origins="*", ...)
+
+  - id: uesh.python.open-redirect
+    languages: [python]
+    severity: WARNING
+    message: >-
+      The redirect target comes straight from the request, so attackers can send users to any site
+      (SEC-REDIRECT-001). Allow only relative paths or hosts on an allowlist.
+    pattern-either:
+      - pattern: redirect(request.args.get(...), ...)
+      - pattern: redirect(request.args[...], ...)
+      - pattern: redirect(request.values.get(...), ...)
+      - pattern: RedirectResponse(request.query_params.get(...), ...)
+      - pattern: RedirectResponse(request.query_params[...], ...)
+      - pattern: RedirectResponse(url=request.query_params.get(...), ...)
+      - pattern: HttpResponseRedirect(request.GET.get(...))
+      - pattern: HttpResponseRedirect(request.GET[...])
+
+  - id: uesh.python.mass-assignment
+    languages: [python]
+    severity: WARNING
+    message: >-
+      A model is built from the whole request body, so clients can set fields they must not, such as role or
+      owner (SEC-MASS-001). Validate into an input schema that lists only the allowed fields.
+    pattern-either:
+      - pattern: $M(**request.json)
+      - pattern: $M(**request.get_json(...))
+      - pattern: $M(**(await request.json()))
+      - pattern: $M(**request.data)
+      - pattern: $M(**request.POST)
+      - pattern: $OBJ.__dict__.update(request.json)
+      - pattern: $OBJ.__dict__.update(request.get_json(...))
+
+  - id: uesh.python.error-detail-leak
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Exception text is sent to the client, which can expose internals such as SQL, paths or versions
+      (SEC-ERROR-001). Log it on the server and return a generic message with a request ID.
+    patterns:
+      - pattern-inside: |
+          try:
+              ...
+          except $T as $E:
+              ...
+      - pattern-either:
+          - pattern: HTTPException(..., detail=str($E), ...)
+          - pattern: HTTPException(..., detail=f"...{$E}...", ...)
+          - pattern: 'JSONResponse({..., $K: str($E), ...}, ...)'
+          - pattern: 'jsonify({..., $K: str($E), ...})'
+          - pattern: jsonify(..., $K=str($E), ...)
+
+  - id: uesh.python.proxy-header-trust
+    languages: [python]
+    severity: WARNING
+    message: >-
+      X-Forwarded-* headers are set by the client unless your own proxy overwrites them (SEC-PROXY-001). Get the
+      client address from proxy-aware middleware configured with your load balancer's addresses.
+    pattern-either:
+      - pattern-regex: (?i)headers(\.get\(|\[)\s*["']x-forwarded-(for|host|proto)["']
+      - pattern-regex: (?i)META(\.get\(|\[)\s*["']HTTP_X_FORWARDED_FOR["']
+
+  - id: uesh.python.card-data-storage
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A database field looks like it stores a full card number or security code (SEC-PAY-001). Never store these;
+      keep only your payment provider's token and the last four digits.
+    pattern-regex: (?i)\b(cvv2?|cvc2?|card_?num(ber)?|card_?no|security_?code)\b[^=\n]*=\s*(sa\.|db\.|models\.)?(Column|mapped_column|\w*Field)\(

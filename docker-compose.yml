@@ -48,6 +48,9 @@ services:
       <<: *uesh-env
       UESH_BOOTSTRAP_OWNER_EMAIL: ${UESH_BOOTSTRAP_OWNER_EMAIL:-}
       UESH_BOOTSTRAP_PASSWORD: ${UESH_BOOTSTRAP_PASSWORD:-}
+      # true: the owner approves the curated UESH rules, guides, packs and agents at install and a signed release
+      # is published, recorded in approvals and the audit log. Set false to review every item in the panel.
+      UESH_APPROVE_CURATED: ${UESH_APPROVE_CURATED:-true}
     volumes:
       - uesh-var:/app/var
     depends_on:

@@ -138,7 +138,7 @@ function ConnectProject() {
   const remote: string | null = d.registry_remote_url;
   // A real folder, so both commands run exactly as pasted (no placeholders: PowerShell rejects "<...>").
   const local = /Win/i.test(navigator.userAgent) ? "C:\\uesh-policy-registry" : "$HOME/uesh-policy-registry";
-  const copyOut = `docker compose cp api:/app/var/policy-registry ${local}`;
+  const copyOut = `docker compose cp api:/app/var/policy-registry/. ${local}`;
   const command = `harness setup --source ${remote ?? local} --trusted-key ${d.release_public_key}`;
   const copy = (text: string) => navigator.clipboard.writeText(text).then(() => toast("Copied"), () => toast("Copy failed", "error"));
   return (

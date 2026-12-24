@@ -100,13 +100,21 @@ def _validate_content(public_id: str, category: str, body: RuleContentIn) -> dic
 
 
 def _apply_links(db: Session, version: RuleVersion, links: list[LinkIn]) -> None:
+    # Keep the existing row for a link that stays: replacing it with a new object would make the flush INSERT the
+    # new row before DELETEing the old one and trip the (rule_version_id, document_version_id) unique constraint.
+    existing = {k.document_version_id: k for k in version.knowledge_links}
     resolved = []
     for link in links:
         dv = db.get(KnowledgeDocumentVersion, parse_uuid(link.document_version_id, "document version"))
         if dv is None:
             raise invalid("Linked document version does not exist", [{"loc": "knowledge_links",
                                                                       "msg": link.document_version_id}])
-        resolved.append(RuleKnowledgeLink(document_version_id=dv.id, link_type=link.link_type))
+        kept = existing.get(dv.id)
+        if kept is not None:
+            kept.link_type = link.link_type
+            resolved.append(kept)
+        else:
+            resolved.append(RuleKnowledgeLink(document_version_id=dv.id, link_type=link.link_type))
     if len({r.document_version_id for r in resolved}) != len(resolved):
         raise invalid("Duplicate knowledge links")
     version.knowledge_links = resolved

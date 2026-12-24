@@ -112,6 +112,8 @@ jobs:
               fh.write(f"POSTGRES_PASSWORD={secrets.token_hex(16)}\n")
               fh.write("UESH_BOOTSTRAP_OWNER_EMAIL=owner@example.com\n")
               fh.write(f"UESH_BOOTSTRAP_PASSWORD={secrets.token_urlsafe(18)}Aa1\n")
+              # exercise the full manual review path; install-time approval is covered by tests/api/test_seed.py
+              fh.write("UESH_APPROVE_CURATED=false\n")
           PY
       - name: Build and start the stack
         run: |

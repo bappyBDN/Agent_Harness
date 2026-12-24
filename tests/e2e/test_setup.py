@@ -13,8 +13,8 @@ from uesh_api import db as dbmod
 from uesh_api.seed import load_seeds
 from uesh_api.services.releases import process_pending
 
-from ..api.helpers import approve_pack, ok
-from .test_vertical_slice import _approve_everything, _submit_all
+from ..api.helpers import ok
+from .test_vertical_slice import SEED_COUNTS, _approve_everything, _submit_all, approve_packs_and_agents
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -28,14 +28,7 @@ def _publish_release(login, settings) -> str:
     _approve_everything(reviewer)
     _submit_all(author, "rules")
     _approve_everything(reviewer)
-    for key in ("security-baseline", "security-web-api", "security-saas", "security-ai", "engineering-backend-api",
-                "engineering-oop", "engineering-database"):
-        approve_pack(author, reviewer, key)
-    for key in ("security-agent", "backend-api-agent", "oop-agent", "database-agent"):
-        agent = ok(author.get(f"/agents/{key}"))["versions"][0]
-        agent = ok(author.post(f"/agents/{key}/versions/1/submit", json={"revision": agent["revision"]}))
-        ok(reviewer.post(f"/agents/{key}/versions/1/review",
-                         json={"decision": "approved", "content_hash": agent["versions"][0]["content_hash"]}))
+    approve_packs_and_agents(author, reviewer)
     cand = ok(releaser.post("/releases", json={"notes": "setup"}), 201)
     ok(reviewer.post(f"/releases/{cand['id']}/review", json={"decision": "approved",
                                                             "snapshot_hash": cand["snapshot_hash"]}))
@@ -77,7 +70,7 @@ def test_one_command_sets_up_a_project_and_remembers_the_connection(login, setti
     assert cfg["project"]["key"] == "shop-api"
     assert cfg["project"]["frameworks"] == ["fastapi"] and cfg["project"]["database"] == "postgresql"
     assert cfg["policy"]["release"] == release_key
-    assert cfg["policy"]["agents"][0] == "security-agent" and len(cfg["policy"]["agents"]) == 4
+    assert cfg["policy"]["agents"][0] == "security-agent" and len(cfg["policy"]["agents"]) == SEED_COUNTS["agents"]
     assert "security-baseline" not in cfg["policy"]["packs"] and "engineering-database" in cfg["policy"]["packs"]
 
     skill = (shop / ".claude" / "skills" / "uesh-policy" / "SKILL.md").read_text()
@@ -99,6 +92,21 @@ def test_one_command_sets_up_a_project_and_remembers_the_connection(login, setti
     r = _setup(shop, home)
     assert r.returncode == 0, r.stdout + r.stderr
     assert yaml.safe_load((shop / "harness.yaml").read_text())["project"]["multi_tenant"] is False
+    assert "not enabled here" not in r.stdout
+
+    # a project that narrowed its agents is told what the release offers, and keeps its choice
+    cfg = yaml.safe_load((shop / "harness.yaml").read_text())
+    cfg["policy"]["agents"] = ["security-agent"]
+    (shop / "harness.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
+    r = _setup(shop, home, "--update")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "not enabled here: " in r.stdout and "system-design-agent" in r.stdout
+    assert "to enable: harness setup --update --agents security-agent," in r.stdout
+    assert yaml.safe_load((shop / "harness.yaml").read_text())["policy"]["agents"] == ["security-agent"]
+    r = _setup(shop, home, "--update", "--agents", ",".join(a for a in cfg["policy"]["agents"]) + ",system-design-agent")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert yaml.safe_load((shop / "harness.yaml").read_text())["policy"]["agents"] == ["security-agent",
+                                                                                     "system-design-agent"]
 
     # the next project needs no flags; a skill file someone else wrote is never overwritten without --force
     blog = _project(tmp_path / "blog")

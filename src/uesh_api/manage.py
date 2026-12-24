@@ -163,6 +163,107 @@ def bootstrap(seed_content: bool = typer.Option(False, "--seed/--no-seed", help=
         # Authored by a disabled system account, so the owner (or any reviewer) can approve the drafts without
         # breaking the no-self-approval rule.
         seed(path=[Path("seed/security"), Path("seed/engineering")], author_email=author)
+        # Opt-in: the operator decides at install time that the curated content is approved (audited per version).
+        if os.environ.get("UESH_APPROVE_CURATED", "").strip().lower() in ("1", "true", "yes"):
+            reviewer = email or _sole_owner_email()
+            if reviewer:
+                try:
+                    approve_curated_cmd(reviewer_email=reviewer, release=True)
+                except typer.Exit:  # never block start-up; the content stays in review instead
+                    typer.echo("curated content left for review in the panel", err=True)
+            else:
+                typer.echo("UESH_APPROVE_CURATED is set but no single owner is known; run "
+                           "`uesh-admin approve-curated --reviewer-email ...`", err=True)
+
+
+def _sole_owner_email() -> str:
+    from .models import User, UserRole
+
+    with _db() as s:
+        owners = s.execute(select(User.email).join(UserRole).where(UserRole.role_key == "owner",
+                                                                   User.status == "active")).scalars().all()
+    return owners[0] if len(owners) == 1 else ""
+
+
+@app.command("approve-curated")
+def approve_curated_cmd(reviewer_email: str = typer.Option(..., help="active owner or security_reviewer who approves"),
+                        release: bool = typer.Option(True, "--release/--no-release",
+                                                     help="also queue a signed release of the approved content")) -> None:
+    """Approve the curated rules, guides, packs and agents shipped with UESH, as the named reviewer. Audited.
+
+    Only content the system account wrote and nobody edited is approved; edited drafts keep needing a review.
+    """
+    from .seed import approve_curated
+
+    with _db() as s:
+        try:
+            result = approve_curated(s, reviewer_email, release=release)
+        except ValueError as exc:
+            typer.echo(f"refused: {exc}", err=True)
+            raise typer.Exit(1) from None
+        s.commit()
+    approved = result["approved"]
+    typer.echo("approved: " + ", ".join(f"{k} {n}" for k, n in approved.items()))  # type: ignore[union-attr]
+    for line in result["skipped"]:  # type: ignore[union-attr]
+        typer.echo(f"skipped: {line}")
+    if result["release"]:
+        typer.echo(f"release {result['release']} approved and queued; the worker signs and publishes it")
+
+
+@app.command("set-superadmin")
+def set_superadmin(email: str = typer.Option(...), name: str = typer.Option("Super admin"),
+                   disable_others: bool = typer.Option(True, "--disable-others/--keep-others",
+                                                       help="disable every other account and end its sessions")) -> None:
+    """Make EMAIL the only active admin: create or update it with the owner role and a new password.
+
+    The password comes from UESH_SUPERADMIN_PASSWORD (or a prompt) and is never printed. Other accounts are
+    disabled and lose their roles, but are not deleted, so the audit trail and approval history keep their names.
+    Audited.
+    """
+    from . import audit
+    from .db import utcnow
+    from .models import AuthSession, User, UserRole
+    from .seed import SEED_AUTHOR_EMAIL
+    from .security import hash_password, password_problems
+
+    email = email.strip().lower()
+    password = os.environ.pop("UESH_SUPERADMIN_PASSWORD", None)
+    if password is None:
+        password = getpass.getpass("Password: ")
+        if getpass.getpass("Repeat password: ") != password:
+            typer.echo("passwords do not match", err=True)
+            raise typer.Exit(1)
+    problems = password_problems(password, email)
+    if problems:
+        typer.echo("; ".join(problems), err=True)
+        raise typer.Exit(1)
+    with _db() as s:
+        user = s.execute(select(User).where(User.email == email)).scalar_one_or_none()
+        created = user is None
+        if created:
+            user = User(email=email, display_name=name, password_hash=hash_password(password), roles=[])
+            s.add(user)
+            s.flush()
+        user.password_hash, user.status, user.display_name = hash_password(password), "active", name
+        user.roles = [UserRole(role_key="owner")]
+        disabled = []
+        now = utcnow()
+        for other in s.execute(select(User).where(User.id != user.id)).scalars():
+            for sess in s.execute(select(AuthSession).where(AuthSession.user_id == other.id,
+                                                            AuthSession.revoked_at.is_(None))).scalars():
+                sess.revoked_at = now if disable_others else sess.revoked_at
+            if disable_others and other.email != SEED_AUTHOR_EMAIL and (other.status == "active" or other.roles):
+                other.status = "disabled"
+                other.roles = []  # no admin rights left; the row stays so history keeps its name
+                disabled.append(other.email)
+        for sess in s.execute(select(AuthSession).where(AuthSession.user_id == user.id,
+                                                        AuthSession.revoked_at.is_(None))).scalars():
+            sess.revoked_at = now  # the password changed: sign in again
+        s.flush()
+        audit.record(s, action="user.superadmin_set", entity_type="user", entity_id=str(user.id),
+                     details={"email": email, "created": created, "disabled": disabled})
+        s.commit()
+    typer.echo(f"{email} is the owner ({'created' if created else 'updated'}); disabled {len(disabled)} other account(s)")
 
 
 @app.command("verify-audit")

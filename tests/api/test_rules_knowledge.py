@@ -170,3 +170,22 @@ def test_agent_rejects_unknown_tools_and_planned_roles(login):
     assert r.status_code == 422 and "later phase" in r.text
     r = author.post("/agents", json={**base, "model_policy": {"mode": "remote_allowed"}})
     assert r.status_code == 422 and "provider" in r.text
+
+
+def test_editing_a_rule_keeps_and_changes_its_guide_links(login):
+    author = login("author")
+    setup_taxonomy(author)
+    first, second = create_guide(author), create_guide(author, "KB-OTHER")
+    ok(author.post("/rules", json={**SECRET_RULE, "knowledge_links": [{"document_version_id": first["id"]}]}), 201)
+    v = ok(author.get(f"/rules/{SECRET_RULE['public_id']}/versions/1"))
+    edit = {k: v[k] for k in ("name", "severity", "priority", "short_directive", "rationale", "guide_markdown",
+                              "condition", "technologies", "examples", "enforcement", "checks", "sources", "tags")}
+    # keep the existing link and add one: used to fail with a unique-constraint 409
+    v = ok(author.patch(f"/rules/{SECRET_RULE['public_id']}/versions/1", json={
+        **edit, "sources": [{"framework": "CWE", "reference": "CWE-798", "url": "https://cwe.mitre.org/data/definitions/798.html"}],
+        "revision": v["revision"],
+        "knowledge_links": [{"document_version_id": first["id"]}, {"document_version_id": second["id"]}]}))
+    assert {k["document_version_id"] for k in v["knowledge_links"]} == {first["id"], second["id"]}
+    v = ok(author.patch(f"/rules/{SECRET_RULE['public_id']}/versions/1", json={
+        **edit, "revision": v["revision"], "knowledge_links": [{"document_version_id": second["id"]}]}))
+    assert [k["document_version_id"] for k in v["knowledge_links"]] == [second["id"]]

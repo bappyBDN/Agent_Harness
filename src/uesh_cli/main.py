@@ -300,6 +300,14 @@ def setup(source: Optional[str] = typer.Option(None, help="policy registry: http
     typer.secho(f"3/5 policy    verified {result.lock.release_key}: {len(snap.rules)} rules, {len(snap.packs)} packs, "
                 f"{len(snap.guides)} guides, signed by {result.lock.key_fingerprint}", fg=typer.colors.GREEN)
     typer.echo(f"              agents: {', '.join(cfg.policy.agents)}")
+    new_agents = [a for a in release_agents if a not in cfg.policy.agents]
+    new_packs = [p for p in release_packs if p not in cfg.policy.packs]
+    if new_agents or new_packs:  # an update keeps the project's choice; say what it leaves out
+        typer.secho(f"              in this release but not enabled here: "
+                    f"{', '.join(new_agents + new_packs)}", fg=typer.colors.YELLOW)
+        typer.echo(f"              to enable: harness setup --update "
+                   f"--agents {','.join(cfg.policy.agents + new_agents)} "
+                   f"--packs {','.join(cfg.policy.packs + new_packs)}")
 
     # 4. agent instruction files and the Claude Code skill
     if adapter is not None:

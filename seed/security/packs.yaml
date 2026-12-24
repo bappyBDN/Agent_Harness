@@ -3,12 +3,14 @@
   layer: baseline
   description: Mandatory rules applied to every project regardless of profile.
   rules: [SEC-SECRET-001, SEC-INJ-001, SEC-INJ-002, SEC-INJ-003, SEC-DESER-001, SEC-XXE-001, SEC-TLS-001,
-          SEC-CONFIG-001, SEC-CRYPTO-002, SEC-LOG-001, SEC-DEP-001]
+          SEC-CONFIG-001, SEC-CRYPTO-002, SEC-LOG-001, SEC-DEP-001, SEC-PATH-001]
 - key: security-web-api
   name: Web and API security
   layer: domain
   description: Authentication, authorisation, browser and outbound-request rules for services and web apps.
-  rules: [SEC-AUTHZ-001, SEC-SSRF-001, SEC-CRYPTO-001, SEC-JWT-001, SEC-XSS-001]
+  rules: [SEC-AUTHZ-001, SEC-SSRF-001, SEC-CRYPTO-001, SEC-JWT-001, SEC-XSS-001, SEC-AUTHN-001, SEC-SESSION-001,
+          SEC-CORS-001, SEC-HEADERS-001, SEC-UPLOAD-001, SEC-REDIRECT-001, SEC-MASS-001, SEC-RATE-001, SEC-PROXY-001,
+          SEC-ERROR-001, SEC-AUDIT-001]
 - key: security-saas
   name: Multi-tenant SaaS
   layer: domain
@@ -19,3 +21,8 @@
   layer: domain
   description: Controls for projects that use LLM agents, tools or retrieval.
   rules: [SEC-AGENT-001]
+- key: security-data-protection
+  name: Personal and payment data
+  layer: domain
+  description: Data minimisation and protection for personal data, and card-data rules for payment flows.
+  rules: [SEC-PII-001, SEC-PAY-001]

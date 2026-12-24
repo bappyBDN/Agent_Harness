@@ -16,8 +16,8 @@ def test_backend_and_oop_agents_can_be_created_but_planned_roles_cannot(login):
     author = login("author")
     build_approved_policy(author, login("reviewer"))
     meta = ok(author.get("/agents/meta"))
-    assert meta["roles_available"] == ["security", "backend", "oop", "database"]
-    assert "frontend" in meta["roles_planned"] and "backend" not in meta["roles_planned"]
+    assert meta["roles_available"] == ["security", "backend", "oop", "database", "system_design"]
+    assert "frontend" in meta["roles_planned"] and "system_design" not in meta["roles_planned"]
 
     ok(author.post("/agents", json=BACKEND), 201)
     ok(author.post("/agents", json={**BACKEND, "key": "oop-agent", "name": "OOP Agent", "role": "oop",

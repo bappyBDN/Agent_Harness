@@ -14,7 +14,8 @@ Requirements: Docker Engine with Compose v2.
    | `UESH_BOOTSTRAP_OWNER_EMAIL` | first run | Email of the first owner, created only while the database has no users. |
    | `UESH_BOOTSTRAP_PASSWORD` | first run | That owner's password: at least 12 characters, and not containing the part of the email before the @. Remove it from `.env` after the first start. |
    | `UESH_COMPOSE_DATABASE_URL` | no | External PostgreSQL, for example Neon: `postgresql+psycopg://USER:PASSWORD@HOST/DB?sslmode=require`. When set, the bundled database is not used. |
-   | `UESH_SEED_FLAG` | no | `--seed` (default) loads the curated rules, guides, packs and agents as drafts. `--no-seed` skips them. |
+   | `UESH_SEED_FLAG` | no | `--seed` (default) loads the curated rules, guides, packs and agents. `--no-seed` skips them. |
+   | `UESH_APPROVE_CURATED` | no | `true` (default): the owner approves the curated content at install and the first signed release is published, each approval recorded under the owner's name. `false`: it stays as drafts for review in the panel. |
    | `UESH_WEB_PORT` | no | Admin panel port on 127.0.0.1 (default 8080). |
    | `UESH_REGISTRY_REMOTE` | no | Git remote the publisher pushes release tags to. Leave it empty to keep releases local. |
 
@@ -41,6 +42,13 @@ The `uesh-var` volume holds the release signing private key (`keys/release_signi
 
 ### First steps in the panel
 
+With `UESH_APPROVE_CURATED=true` (the default), the setup job approves the curated content as the owner and
+publishes the first signed release, so projects can connect straight away. Later UESH versions that add rules are
+approved the same way on the next start, or with `docker compose exec api uesh-admin approve-curated
+--reviewer-email you@example.com`. Only content the system account wrote and nobody edited is approved; anything a
+person wrote or changed still needs a normal review. The rest of this section is the manual path
+(`UESH_APPROVE_CURATED=false`).
+
 The seed content arrives as **drafts authored by a disabled system account** ("UESH curated content (system)").
 Nobody can sign in as it, so the owner, or any security reviewer, can approve the drafts without breaking the
 no-self-approval rule:
@@ -59,6 +67,8 @@ no-self-approval rule:
 ### Day-to-day commands
 
 ```sh
+docker compose exec api uesh-admin set-superadmin --email you@example.com   # the only active owner; disables other accounts
+docker compose exec api uesh-admin set-superadmin --email you@example.com --keep-others   # reset a password only
 docker compose exec api uesh-admin verify-audit      # check the audit hash chain
 docker compose run --rm setup uesh-admin create-owner --email you@example.com   # only while no users exist
 docker compose down                                   # stop (volumes kept)
@@ -105,7 +115,7 @@ The admin panel shows the exact command, with the key filled in, under **Release
 Docker stack, the registry lives inside the container, so copy it out first (and again after each release):
 
 ```sh
-docker compose cp api:/app/var/policy-registry ./policy-registry
+docker compose cp api:/app/var/policy-registry/. ./policy-registry
 ```
 
 `harness setup` does five things and prints each one:
@@ -129,7 +139,7 @@ The registry location and public key are remembered per user (`%APPDATA%\uesh\co
 only used to create a new `harness.yaml`; it never changes what an existing project trusts.
 
 Run `harness setup` again at any time. It keeps your `harness.yaml` choices and pinned release, refreshes the agent
-files and repairs anything missing. `harness setup --update` moves to the newest release. Options: `--agents`,
+files and repairs anything missing. `harness setup --update` moves to the newest release and keeps the project's agent and pack choice; when the release adds agents or packs the project has not enabled, it lists them with the command that enables them. Options: `--agents`,
 `--packs` and `--adapter` narrow the defaults; `--no-remember` skips saving the connection.
 
 Then fill in the facts `setup` lists (type, tenancy, risk, personal data, payments) and commit `harness.yaml`,

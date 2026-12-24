@@ -7,3 +7,5 @@
 - {public_id: KB-XSS, collection: security, title: "Output encoding and XSS prevention", file: xss.md, license: Apache-2.0, tags: [xss, frontend], source_url: "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html"}
 - {public_id: KB-AUTHZ-TENANCY, collection: security, title: "Object-level authorisation and tenant isolation", file: authz-tenancy.md, license: Apache-2.0, tags: [authorization, tenancy], source_url: "https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/"}
 - {public_id: KB-AGENT-SAFETY, collection: security, title: "Safe use of AI agents and retrieval", file: agent-safety.md, license: Apache-2.0, tags: [ai, agents]}
+- {public_id: KB-WEB-SECURITY, collection: security, title: "Web and API security essentials", file: web-security.md, license: Apache-2.0, tags: [authentication, sessions, cors, headers, uploads, api], source_url: "https://owasp.org/API-Security/editions/2023/en/0x11-t10/"}
+- {public_id: KB-DATA-PROTECTION, collection: security, title: "Protecting personal and payment data", file: data-protection.md, license: Apache-2.0, tags: [pii, privacy, payments, pci]}
