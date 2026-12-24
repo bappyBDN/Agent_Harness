@@ -125,3 +125,11 @@ def test_every_api_route_requires_a_session_except_allowlist(app):
             assert r.status_code == 401, f"{method} {route.path} returned {r.status_code} without a session"
             checked += 1
     assert checked > 60
+
+
+def test_provider_postgres_urls_use_the_bundled_driver():
+    from uesh_api.config import Settings
+
+    for url in ("postgres://u:p@db:5432/uesh", "postgresql://u:p@db:5432/uesh"):
+        assert Settings(database_url=url).database_url == "postgresql+psycopg://u:p@db:5432/uesh"
+    assert Settings(database_url="sqlite:///x.db").database_url == "sqlite:///x.db"

@@ -161,3 +161,9 @@ harness check
 ```
 
 Every plan includes all mandatory security directives, whichever agent is selected.
+
+## Hosting on Render
+
+See [deploy-render.md](deploy-render.md): `render.yaml` deploys the single-container image (`docker/render.Dockerfile`)
+with a persistent disk and a private PostgreSQL. Try that image locally with
+`docker compose --env-file var/compose.env --profile single up --build single`.

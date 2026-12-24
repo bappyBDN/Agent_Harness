@@ -1,0 +1,60 @@
+# Render Blueprint for the UESH control plane (admin panel + API + publish worker in one service, and PostgreSQL).
+#
+# Nothing is created until you apply it yourself: Render dashboard > New > Blueprint > pick this repository.
+# Render asks for the values marked `sync: false`; they are never stored in this file or in git.
+#
+# Costs: the persistent disk needs a paid instance type (starter or above), and the database plan below is paid.
+# The disk is required: it holds the release signing key and the policy registry. Without it every deploy would
+# create a new signing key and every connected project would stop trusting the releases.
+#
+# After the first deploy: sign in at the service URL with the owner email and password you entered, then copy the
+# release public key from Releases (projects pin it with `harness setup --trusted-key ...`).
+# Same image locally: `docker compose --env-file var/compose.env --profile single up --build single`
+# (see docker-compose.yml). Optional: UESH_REGISTRY_REMOTE, an https git remote the worker pushes release
+# tags to; add it in the dashboard if you use one.
+
+services:
+  - type: web
+    name: uesh
+    runtime: docker
+    dockerfilePath: ./docker/render.Dockerfile
+    dockerContext: .
+    plan: starter
+    healthCheckPath: /api/health/ready
+    disk:
+      name: uesh-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: UESH_DATABASE_URL
+        fromDatabase:
+          name: uesh-db
+          property: connectionString  # internal URL; the app switches it to the psycopg driver itself
+      - key: UESH_ENVIRONMENT
+        value: prod
+      - key: UESH_COOKIE_SECURE
+        value: "true"
+      - key: UESH_ALLOW_SELF_APPROVAL
+        value: "false"
+      - key: UESH_DATA_DIR
+        value: /var/data
+      - key: UESH_RUN_WORKER_IN_PROCESS
+        value: "true"
+      # true: the owner approves the curated UESH rules at install and a signed release is published.
+      # false: everything stays as drafts for review in the panel.
+      - key: UESH_APPROVE_CURATED
+        value: "true"
+      # First owner, created only while no user exists. Entered in the Render dashboard, never committed.
+      - key: UESH_BOOTSTRAP_OWNER_EMAIL
+        sync: false
+      - key: UESH_BOOTSTRAP_PASSWORD
+        sync: false
+
+databases:
+  - name: uesh-db
+    databaseName: uesh
+    user: uesh
+    plan: basic-256mb
+    postgresMajorVersion: "17"
+    # No connections from the internet: only services in this Render account (private network) can connect.
+    ipAllowList: []

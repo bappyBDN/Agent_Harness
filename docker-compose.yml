@@ -111,11 +111,61 @@ services:
     tmpfs: [/tmp, /var/cache/nginx, /var/run]
     networks: [frontend]
 
+  # ---- optional: the single-container image that render.yaml deploys, to try it locally ----------------------
+  # docker compose --env-file var/compose.env --profile single up --build single
+  # Panel and API on http://localhost:${UESH_SINGLE_PORT:-8081}, with their own database and data volume.
+  single-db:
+    profiles: [single]
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: uesh
+      POSTGRES_USER: uesh
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - single-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U uesh -d uesh"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [single]
+
+  single:
+    profiles: [single]
+    build: {context: ., dockerfile: docker/render.Dockerfile}
+    image: uesh-single:local
+    restart: unless-stopped
+    environment:
+      UESH_ENVIRONMENT: ${UESH_ENVIRONMENT:-prod}
+      # Render passes postgresql://...; the app switches it to the psycopg driver, as it does here.
+      UESH_DATABASE_URL: postgresql://uesh:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@single-db:5432/uesh
+      UESH_COOKIE_SECURE: ${UESH_COOKIE_SECURE:-true}
+      UESH_ALLOW_SELF_APPROVAL: "false"
+      UESH_CORS_ORIGINS: '["http://localhost:${UESH_SINGLE_PORT:-8081}"]'
+      UESH_DATA_DIR: /var/data
+      UESH_APPROVE_CURATED: ${UESH_APPROVE_CURATED:-true}
+      UESH_BOOTSTRAP_OWNER_EMAIL: ${UESH_BOOTSTRAP_OWNER_EMAIL:-}
+      UESH_BOOTSTRAP_PASSWORD: ${UESH_BOOTSTRAP_PASSWORD:-}
+      PORT: "10000"
+    ports:
+      - "127.0.0.1:${UESH_SINGLE_PORT:-8081}:10000"
+    volumes:
+      - single-data:/var/data
+    depends_on:
+      single-db: {condition: service_healthy}
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID]  # only to hand the data volume to the uesh user and drop root at start
+    security_opt: ["no-new-privileges:true"]
+    networks: [single]
+
 volumes:
   pgdata:
   uesh-var:
   uesh-keys:
+  single-pgdata:
+  single-data:
 
 networks:
   backend:
   frontend:
+  single:
