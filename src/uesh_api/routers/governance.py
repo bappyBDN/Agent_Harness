@@ -205,11 +205,11 @@ def registry_status(_: Actor = Depends(require("read")), settings: Settings = De
                     db: Session = Depends(get_db)):
     from uesh_core.signing import key_fingerprint
 
-    # Only the public key file: the API never opens the private signing key.
-    key_ok, fingerprint, public_key = settings.public_key_file.exists(), None, None
-    if key_ok:
-        public_key = settings.public_key_file.read_text(encoding="utf-8").strip()
-        fingerprint = key_fingerprint(public_key)
+    from ..services import signing_keys
+
+    # The public key file (Docker: the private key is not mounted here), or the UESH_SIGNING_KEY secret.
+    public_key = signing_keys.public_key(settings)
+    key_ok, fingerprint = public_key is not None, key_fingerprint(public_key) if public_key else None
     latest = rel.latest_published(db)
     remote_url = None
     if settings.registry_remote and settings.registry_remote.startswith("https://"):

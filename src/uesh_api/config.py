@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     registry_path: Path = Path("./var/policy-registry")
     registry_remote: str | None = None  # optional git remote to push release tags to
     signing_key_path: Path = Path("./var/keys/release_signing.pem")
+    # Alternative to the file: the private key itself, as a secret environment variable (PEM text, or the PEM
+    # base64-encoded on one line). Hosts without a persistent disk keep the key here; it is never written to disk.
+    signing_key: SecretStr | None = None
     # The public half, written next to the private key at generation. The API reads only this file; in Docker the
     # private key sits on a volume mounted into the setup and worker containers alone.
     signing_public_key_path: Path | None = None

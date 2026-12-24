@@ -230,3 +230,48 @@ def test_an_archived_rule_cannot_ship_through_a_pack(login):
         s.commit()
     r = releaser.post("/releases", json={})
     assert r.status_code == 422 and "archived" in r.text
+
+
+def test_signing_key_from_the_environment_and_registry_rebuilt_from_the_database(login, settings, tmp_path):
+    """Hosts without a persistent disk: the key is a secret variable and the registry is restored on start."""
+    import base64
+    import shutil
+
+    from pydantic import SecretStr
+
+    from uesh_api.services.releases import restore_registry
+    from uesh_core.release import verify_release_dir
+
+    pem = settings.signing_key_path.read_bytes()
+    settings.signing_key_path.unlink()  # no key file at all
+    settings.signing_key_path.with_suffix(".pub").unlink()
+    settings.signing_key = SecretStr(base64.b64encode(pem).decode())
+
+    author, reviewer, releaser, auditor = login("author"), login("reviewer"), login("releaser"), login("auditor")
+    status = ok(auditor.get("/integrations/registry/status"))
+    assert status["signing_key_present"] and status["release_public_key"] == settings._public_key
+    build_approved_policy(author, reviewer)
+    cand = ok(releaser.post("/releases", json={}), 201)
+    ok(reviewer.post(f"/releases/{cand['id']}/review", json={"decision": "approved",
+                                                             "snapshot_hash": cand["snapshot_hash"]}))
+    ok(_publish(releaser, cand["id"]), 202)
+    process_pending(dbmod.session_factory(), settings)
+    published = ok(releaser.get(f"/releases/{cand['id']}"))
+    assert published["state"] == "published"
+
+    shutil.rmtree(settings.registry_path, onexc=lambda f, p, e: (__import__("os").chmod(p, 0o700), f(p)))
+    with dbmod.session_factory()() as s:
+        notes = restore_registry(s, settings)
+    assert any("rebuilt 1 release" in n for n in notes), notes
+    verified = verify_release_dir(settings.registry_path, [settings._public_key])
+    assert verified.manifest.release_key == published["release_key"]
+    from uesh_core.canonical import sha256_text
+
+    manifest = (settings.registry_path / "manifest.json").read_bytes().decode().replace("\r\n", "\n")
+    assert sha256_text(manifest) == published["manifest_sha256"]  # byte-for-byte what was published
+    with dbmod.session_factory()() as s:
+        assert any("holds all 1" in n for n in restore_registry(s, settings))  # second start: nothing to do
+
+    # a PEM pasted on one line with literal \n also works
+    settings.signing_key = SecretStr(pem.decode().replace("\n", "\\n"))
+    assert ok(auditor.get("/integrations/registry/status"))["release_public_key"] == settings._public_key

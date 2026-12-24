@@ -95,6 +95,31 @@ def _ensure_key_layout() -> None:
         _write_public_key(public_key_b64(load_private_key(s.signing_key_path)))
 
 
+@app.command("new-signing-key-for-env")
+def new_signing_key_for_env(out: Path = typer.Option(..., help="file to write the secret value to (new, git-ignored)")) \
+        -> None:
+    """Create a release signing key for a host without a persistent disk (Render, Fly, ...).
+
+    The private key is written, base64-encoded on one line, to OUT (never printed): paste it into the host's
+    secret environment variable UESH_SIGNING_KEY, then delete the file. Only the public key is printed.
+    """
+    import base64
+
+    from uesh_core.signing import generate_keypair, key_fingerprint
+
+    if out.exists():
+        typer.echo(f"refused: {out} already exists", err=True)
+        raise typer.Exit(1)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    pem, pub = generate_keypair()
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="ascii") as fh:
+        fh.write(base64.b64encode(pem).decode("ascii") + "\n")
+    typer.echo(f"secret written to {out}: paste its content into UESH_SIGNING_KEY, then delete the file")
+    typer.echo(f"public key (projects pin this): {pub}")
+    typer.echo(f"fingerprint: {key_fingerprint(pub)}")
+
+
 @app.command("generate-signing-key")
 def generate_signing_key() -> None:
     """Create the Ed25519 release signing key (never overwrites)."""
@@ -165,12 +190,30 @@ def bootstrap(seed_content: bool = typer.Option(False, "--seed/--no-seed", help=
     """
     from .models import User
 
+    from uesh_core.signing import key_fingerprint
+
+    from .services import signing_keys
+
     migrate()
-    _ensure_key_layout()
-    if get_settings().signing_key_path.exists():
-        typer.echo("signing key present")
+    settings = get_settings()
+    if signing_keys.from_environment(settings):
+        try:
+            pub = signing_keys.public_key(settings)
+        except ValueError as exc:
+            typer.echo(f"UESH_SIGNING_KEY is not usable: {exc}", err=True)
+            raise typer.Exit(1)
+        typer.echo(f"signing key from UESH_SIGNING_KEY (fingerprint {key_fingerprint(pub)})")
     else:
-        generate_signing_key()
+        _ensure_key_layout()
+        if settings.signing_key_path.exists():
+            typer.echo("signing key present")
+        else:
+            generate_signing_key()
+    from .services.releases import restore_registry
+
+    with _db() as s:
+        for note in restore_registry(s, settings):  # no-op when the registry already holds every release
+            typer.echo(f"registry: {note}")
     email = os.environ.get("UESH_BOOTSTRAP_OWNER_EMAIL", "").strip()
     with _db() as s:
         users = s.execute(select(func.count()).select_from(User)).scalar_one()
@@ -318,13 +361,14 @@ def verify_audit() -> None:
 @app.command("public-key")
 def public_key() -> None:
     """Print the release public key to pin in projects."""
-    from uesh_core.signing import key_fingerprint, load_private_key, public_key_b64
+    from uesh_core.signing import key_fingerprint
 
-    s = get_settings()
-    if s.public_key_file.exists():
-        pub = s.public_key_file.read_text(encoding="utf-8").strip()
-    else:
-        pub = public_key_b64(load_private_key(s.signing_key_path))
+    from .services import signing_keys
+
+    pub = signing_keys.public_key(get_settings())
+    if pub is None:
+        typer.echo("no signing key: set UESH_SIGNING_KEY or run `uesh-admin generate-signing-key`", err=True)
+        raise typer.Exit(1)
     typer.echo(pub)
     typer.echo(f"fingerprint: {key_fingerprint(pub)}", err=True)
 

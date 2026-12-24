@@ -3,9 +3,14 @@
 # Nothing is created until you apply it yourself: Render dashboard > New > Blueprint > pick this repository.
 # Render asks for the values marked `sync: false`; they are never stored in this file or in git.
 #
-# Costs: the persistent disk needs a paid instance type (starter or above), and the database plan below is paid.
-# The disk is required: it holds the release signing key and the policy registry. Without it every deploy would
-# create a new signing key and every connected project would stop trusting the releases.
+# No disk is needed: the release signing key is the secret UESH_SIGNING_KEY, and the policy registry is rebuilt
+# from the database on every start (identical bytes; Ed25519 signatures are deterministic). Create the key on your
+# machine with `uesh-admin new-signing-key-for-env --out var/render-signing-key.txt`, paste the file's content as
+# UESH_SIGNING_KEY when Render asks, then delete the file. Keep a private copy: losing it means a new key that
+# every project has to pin again.
+#
+# Database: the Render PostgreSQL below (paid plan), or any other PostgreSQL such as Neon: then delete the
+# `databases` section and set UESH_DATABASE_URL to your URL instead (postgresql://..., no quotes).
 #
 # After the first deploy: sign in at the service URL with the owner email and password you entered, then copy the
 # release public key from Releases (projects pin it with `harness setup --trusted-key ...`).
@@ -19,12 +24,8 @@ services:
     runtime: docker
     dockerfilePath: ./docker/render.Dockerfile
     dockerContext: .
-    plan: starter
+    plan: starter  # free also works, but sleeps when idle (the first request after that is slow)
     healthCheckPath: /api/health/ready
-    disk:
-      name: uesh-data
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: UESH_DATABASE_URL
         fromDatabase:
@@ -36,8 +37,9 @@ services:
         value: "true"
       - key: UESH_ALLOW_SELF_APPROVAL
         value: "false"
-      - key: UESH_DATA_DIR
-        value: /var/data
+      # The release signing key (base64 PEM on one line). Never commit it.
+      - key: UESH_SIGNING_KEY
+        sync: false
       - key: UESH_RUN_WORKER_IN_PROCESS
         value: "true"
       # true: the owner approves the curated UESH rules at install and a signed release is published.

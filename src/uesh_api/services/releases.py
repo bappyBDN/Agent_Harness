@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from uesh_core.canonical import sha256_text
 from uesh_core.release import ReleaseError, Snapshot, build_release, validate_snapshot, verify_release_dir, write_release
 from uesh_core.schema import ExceptionArtifact
-from uesh_core.signing import load_private_key, public_key_b64
+from uesh_core.signing import public_key_b64
 
 from .. import audit
 from ..config import Settings
@@ -41,6 +41,7 @@ from .artifacts import (
     rule_artifact,
     rule_hash,
 )
+from . import signing_keys
 from .knowledge import is_restricted as kb_is_restricted
 from .lifecycle import latest_approved
 
@@ -259,9 +260,10 @@ def run_publish(db: Session, settings: Settings, job: PublishJob) -> None:
     tag = f"release/{release.release_key}"
     steps: list[str] = list(job.log or [])
     try:
-        if not settings.signing_key_path.exists():
-            raise RuntimeError("release signing key not found; run `uesh-admin generate-signing-key`")
-        key = load_private_key(settings.signing_key_path)
+        key = signing_keys.load(settings)
+        if key is None:
+            raise RuntimeError("release signing key not found; set UESH_SIGNING_KEY or run "
+                               "`uesh-admin generate-signing-key`")
         pub = public_key_b64(key)
         snap = Snapshot.from_dict(release.snapshot)
         if snap.snapshot_hash() != release.snapshot_hash:
@@ -325,6 +327,66 @@ def run_publish(db: Session, settings: Settings, job: PublishJob) -> None:
                      outcome="failed", details={"error": message[:500], "attempt": job.attempts})
         db.commit()
         log.warning("publish failed for %s: %s", release.release_key, message)
+
+
+def restore_registry(db: Session, settings: Settings) -> list[str]:
+    """Make the local git registry hold every published release again (hosts without a persistent disk).
+
+    The database keeps each release's approved snapshot, and Ed25519 signatures are deterministic, so a release
+    rebuilt with the same key is byte-for-byte what was published before. If a remote is configured and there is no
+    local registry yet, it is cloned first; only releases missing from it are rebuilt (and pushed). Returns what
+    was done, for the start-up log.
+    """
+    repo = settings.registry_path.resolve()
+    notes: list[str] = []
+    key = signing_keys.load(settings)
+    if key is None:
+        return ["no signing key; registry not restored"]
+    pub = public_key_b64(key)
+    if not (repo / ".git").exists() and settings.registry_remote:
+        repo.parent.mkdir(parents=True, exist_ok=True)
+        res = _git(repo.parent, "clone", "-q", "--", settings.registry_remote, str(repo), check=False)
+        notes.append("cloned the registry remote" if res.returncode == 0 else
+                     f"could not clone the registry remote: {_scrub(res.stderr, settings)[:200]}")
+    ensure_registry(repo)
+    if _git(repo, "rev-parse", "--verify", "-q", "main", check=False).returncode == 0:
+        _git(repo, "checkout", "-q", "main")
+    published = db.execute(select(Release).where(Release.state.in_(("published", "superseded")))
+                           .order_by(Release.published_at)).scalars().all()
+    rebuilt = []
+    for release in published:
+        tag = f"release/{release.release_key}"
+        if _tag_commit(repo, tag):
+            continue
+        snap = Snapshot.from_dict(release.snapshot)
+        if snap.snapshot_hash() != release.snapshot_hash:
+            notes.append(f"{release.release_key}: stored snapshot does not match its approved hash; skipped")
+            continue
+        files = build_release(snap, key, pub)
+        files["README.md"] = README.format(key=release.release_key)
+        write_release(files, repo)
+        verify_release_dir(repo, [pub])
+        manifest_text = (repo / "manifest.json").read_bytes().decode().replace("\r\n", "\n")
+        if release.manifest_sha256 and sha256_text(manifest_text) != release.manifest_sha256:
+            notes.append(f"{release.release_key}: signed with a different key than when it was published; "
+                         "projects must pin the current key")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "--allow-empty", "-m", f"Publish policy release {release.release_key}\n\n"
+             f"snapshot {release.snapshot_hash}\nrestored from the control plane database")
+        _git(repo, "tag", "-a", tag, "-m", f"UESH release {release.release_key}")
+        rebuilt.append(release.release_key)
+    if rebuilt:
+        notes.append(f"rebuilt {len(rebuilt)} release(s) from the database: {', '.join(rebuilt)}")
+        if settings.registry_remote:
+            res = _git(repo, "push", settings.registry_remote, "main", *[f"release/{k}" for k in rebuilt], check=False)
+            notes.append("pushed them to the registry remote" if res.returncode == 0 else
+                         f"push to the registry remote failed: {_scrub(res.stderr, settings)[:200]}")
+        audit.record(db, action="registry.restored", entity_type="registry", entity_id="local",
+                     details={"rebuilt": rebuilt})
+        db.commit()
+    elif published:
+        notes.append(f"registry holds all {len(published)} published release(s)")
+    return notes
 
 
 def registry_messages(repo: Path) -> str:

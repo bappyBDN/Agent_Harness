@@ -1,58 +1,91 @@
 # Deploying on Render
 
-`render.yaml` describes the whole control plane as a Render Blueprint. Nothing is created until you apply it.
+The control plane runs as one Docker service: the admin panel, the API and the publish worker, from
+`docker/render.Dockerfile`. **No disk is needed.**
+- The release signing key is the secret environment variable `UESH_SIGNING_KEY`.
+- On every start the policy registry is rebuilt from the database. Ed25519 signatures are deterministic, so each
+  rebuilt release is byte-for-byte what was published.
 
-## What it creates
+`render.yaml` describes this as a Blueprint, with a Render PostgreSQL. You can also create the service by hand and
+use another PostgreSQL such as Neon.
 
-| Resource | What it is |
+## Service settings
+
+| Setting | Value |
 |---|---|
-| `uesh` web service (Docker, `docker/render.Dockerfile`) | Admin panel, API and publish worker in one container. The panel is built into the image and served by the API, so they share one origin; session cookies and CSRF protection depend on that. |
-| `uesh-data` disk, 1 GB at `/var/data` | The release signing key (`keys/`) and the policy registry. Required: without it every deploy would create a new key and every connected project would stop trusting the releases. |
-| `uesh-db` PostgreSQL 17 | The database. `ipAllowList: []` allows no connections from the internet; only services in your Render account can reach it. |
+| Language | **Docker** (not Python: the image builds the panel and includes git) |
+| Dockerfile Path | `./docker/render.Dockerfile` |
+| Docker Build Context | `.` |
+| Docker Command / Start Command | leave empty (the image runs `/usr/local/bin/uesh-start`); if required, enter that |
+| Health Check Path | `/api/health/ready` |
+| Instances | 1 (the publish worker runs inside the service) |
 
-The disk needs a paid instance type (starter or above), and the database plan is paid. Change the plans in
-`render.yaml` or in the dashboard.
+## Environment variables
 
-## Steps
+| Key | Value |
+|---|---|
+| `UESH_ENVIRONMENT` | `prod` |
+| `UESH_DATABASE_URL` | Only the URL: `postgresql://USER:PASSWORD@HOST/DB?sslmode=require`. No `NAME=` in front, no quotes. With Neon, use the direct host (without `-pooler`). |
+| `UESH_SIGNING_KEY` | The content of the key file (see below). Secret. |
+| `UESH_COOKIE_SECURE` | `true` |
+| `UESH_ALLOW_SELF_APPROVAL` | `false` |
+| `UESH_RUN_WORKER_IN_PROCESS` | `true` |
+| `UESH_APPROVE_CURATED` | `true` (the curated rules are approved and published at install) |
+| `UESH_BOOTSTRAP_OWNER_EMAIL` | Your email (first owner; used only while the database has no users) |
+| `UESH_BOOTSTRAP_PASSWORD` | A new password of 12+ characters. Delete it from Render after the first sign-in. |
+| `UESH_REGISTRY_REMOTE` | Optional: an https git URL with push access (see "Connecting projects"). Leave it out otherwise. |
 
-1. Try the same image locally, using its own database and data volume on port 8081:
-   `docker compose --env-file var/compose.env --profile single up --build single`
-2. In Render: **New > Blueprint**, then pick this repository.
-3. Enter the values Render asks for: `UESH_BOOTSTRAP_OWNER_EMAIL` and `UESH_BOOTSTRAP_PASSWORD`. The password needs
-   at least 12 characters. These are stored in Render, never in git. The owner account is created only while the
-   database has no users.
-4. Wait for the first deploy. On start-up the container:
-   - runs the migrations;
-   - creates the signing key on the disk;
-   - creates the owner;
-   - loads and approves the curated rules (`UESH_APPROVE_CURATED=true`);
-   - publishes the first signed release.
-5. Sign in at the service URL, then copy the release public key from **Releases**.
+Do not set `UESH_SIGNING_KEY_PATH`, `UESH_REGISTRY_PATH`, `UESH_CORS_ORIGINS` or `POSTGRES_PASSWORD` on Render.
+The start script chooses the paths and allows the service's own URL (`RENDER_EXTERNAL_URL`). Relative paths such
+as `./var/...` are ignored.
 
-## How it runs
+## Creating the signing key
 
-- The container starts as root only to give the `uesh` user the mounted disk, then drops root (`setpriv`). The
-  server runs as uid 10001 with no capabilities.
-- `UESH_ENVIRONMENT=prod`: secure cookies, PostgreSQL and the two-person rule are enforced at start-up, and
-  `/api/docs` is not served.
-- The allowed browser origin is set from `RENDER_EXTERNAL_URL` unless `UESH_CORS_ORIGINS` is given.
-- A `postgresql://` URL from Render works as is; the app switches it to the bundled psycopg driver.
+On your machine, in the repository:
+
+```
+.venv/Scripts/python -m uesh_api.manage new-signing-key-for-env --out var/render-signing-key.txt
+```
+
+1. Open the file and paste its content (one line) as `UESH_SIGNING_KEY` in Render. The command prints only the
+   public key and its fingerprint.
+2. Keep a private copy, for example in a password manager, then delete the file. If the key is lost, a new one
+   must be pinned by every project.
+3. The start script refuses to run if there is neither `UESH_SIGNING_KEY` nor a persistent disk, because a key
+   created inside the container would be lost on the next deploy.
+
+## What happens on start
+
+The start script runs these steps in order:
+1. Database migrations.
+2. Loads the signing key from `UESH_SIGNING_KEY`.
+3. Rebuilds the registry from the database.
+4. Creates the first owner.
+5. Loads and approves the curated rules.
+6. Queues a signed release if needed.
+7. Starts the server.
+
+The container drops root before any of this. The server runs as uid 10001 with no capabilities. With
+`UESH_ENVIRONMENT=prod`, secure cookies, PostgreSQL and the two-person rule are enforced, and `/api/docs` is not
+served.
 
 ## Connecting projects
 
-Projects verify releases from a git registry. The registry on the Render disk cannot be reached from developer
-machines.
+Developer machines cannot reach the registry inside the container.
 1. Create an empty private git repository for releases.
-2. Add `UESH_REGISTRY_REMOTE` (its https URL, with a token that can push) in the Render dashboard. The worker then
-   pushes every signed release there.
+2. Set `UESH_REGISTRY_REMOTE` to its https URL, with a token that can push. The worker pushes every signed
+   release there, and on start the registry is cloned from it.
 3. Developers run:
-   `harness setup --source https://<git host>/<org>/<registry>.git --trusted-key <release public key>`
+   `harness setup --source https://<git host>/<org>/<registry>.git --trusted-key <public key>`
+
+## Try it locally
+
+`docker compose --env-file var/compose.env --profile single up --build single` runs the same image, with its own
+database and a data volume, on http://localhost:8081.
 
 ## Limits
 
-- The API takes the client address from the `X-Forwarded-For` header set by Render's proxy. If a client can put
-  its own value in front of that header, the per-address sign-in limits can be bypassed. The per-account limit (50
-  failures in 15 minutes) and the per-email-and-address limit still apply, and every attempt costs an Argon2 check.
-- One instance only: the publish worker runs inside the API process. Do not scale the service to more than one
-  instance.
-- Back up the disk's `keys/release_signing.pem`. Losing it means a new key that every project has to pin again.
+- The client address comes from `X-Forwarded-For` as set by Render's proxy. If a client can put its own value in
+  front of it, the per-address sign-in limits can be bypassed. The per-account limit and the
+  per-email-and-address limit still apply.
+- One instance only.

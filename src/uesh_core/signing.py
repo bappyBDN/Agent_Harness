@@ -29,7 +29,11 @@ def public_key_b64(key: Ed25519PrivateKey) -> str:
 
 
 def load_private_key(path: Path) -> Ed25519PrivateKey:
-    key = serialization.load_pem_private_key(path.read_bytes(), password=None)
+    return load_private_key_pem(path.read_bytes())
+
+
+def load_private_key_pem(pem: bytes) -> Ed25519PrivateKey:
+    key = serialization.load_pem_private_key(pem, password=None)
     if not isinstance(key, Ed25519PrivateKey):
         raise ValueError("release signing key must be Ed25519")
     return key
