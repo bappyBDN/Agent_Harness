@@ -28,7 +28,7 @@ from ..models import (
 from ..services import knowledge as kb
 from ..services import lifecycle
 from ..services.artifacts import document_hash
-from .common import In, Page, approval_history, created, parse_uuid, user_label, version_or_404
+from .common import In, Page, approval_history, like_escape, created, parse_uuid, user_label, version_or_404
 
 router = APIRouter()
 
@@ -137,8 +137,8 @@ def doc_version_detail(db: Session, v: KnowledgeDocumentVersion) -> dict[str, An
 
 
 def _new_doc_version(db: Session, doc: KnowledgeDocument, actor: Actor, version_no: int, data: dict[str, Any],
-                     change_reason: str, flags: list[str] | None = None) -> KnowledgeDocumentVersion:
-    v = KnowledgeDocumentVersion(document_id=doc.id, version_no=version_no, authored_by=actor.id,
+                     change_reason: str, flags: list[str] | None = None, author_id=None) -> KnowledgeDocumentVersion:
+    v = KnowledgeDocumentVersion(document_id=doc.id, version_no=version_no, authored_by=author_id or actor.id,
                                  change_reason=change_reason, text_hash=sha256_text(data["content"]),
                                  import_flags=flags if flags is not None else kb.scan_flags(data["content"]), **data)
     db.add(v)
@@ -183,10 +183,11 @@ def list_documents(page: Page = Depends(), q: str | None = Query(None, max_lengt
     if q or state:
         sub = select(KnowledgeDocumentVersion.document_id)
         if q:
-            sub = sub.where(KnowledgeDocumentVersion.title.ilike(f"%{q}%"))
+            sub = sub.where(KnowledgeDocumentVersion.title.ilike(f"%{like_escape(q)}%", escape="\\"))
         if state:
             sub = sub.where(KnowledgeDocumentVersion.state == state)
-        stmt = stmt.where(or_(KnowledgeDocument.id.in_(sub), KnowledgeDocument.public_id.ilike(f"%{q}%"))
+        stmt = stmt.where(or_(KnowledgeDocument.id.in_(sub),
+                              KnowledgeDocument.public_id.ilike(f"%{like_escape(q)}%", escape="\\"))
                           if q and not state else KnowledgeDocument.id.in_(sub))
     rows, total = page.apply(db, stmt)
     return page.envelope([doc_out(d) for d in rows], total)
@@ -412,8 +413,12 @@ def confirm_import(batch_id: str, body: ConfirmIn, actor: Actor = Depends(requir
                     lifecycle.ensure_no_open_draft(doc.versions)
                 data = {f: d.get(f, "" if f not in ("tags",) else []) for f in DOC_FIELDS}
                 data["confidentiality"] = d.get("confidentiality") or "internal"
-                _new_doc_version(db, doc, actor, lifecycle.next_version_no(doc.versions), data,
-                                 f"Imported from {b.filename}", flags=item["flags"])
+                # The uploader wrote this content, so they are its author; the confirmer is recorded as a
+                # contributor. Neither may approve it (see lifecycle._contributed).
+                dv = _new_doc_version(db, doc, actor, lifecycle.next_version_no(doc.versions), data,
+                                      f"Imported from {b.filename}", flags=item["flags"], author_id=b.created_by)
+                log(db, actor, "document.imported", "document", item["id"], {"version": dv.version_no,
+                                                                             "batch": str(b.id)})
             else:
                 content = RuleContentIn.model_validate({
                     **{k: d[k] for k in d if k in RuleContentIn.model_fields},
@@ -428,9 +433,11 @@ def confirm_import(batch_id: str, body: ConfirmIn, actor: Actor = Depends(requir
                     db.refresh(rule)
                 else:
                     lifecycle.ensure_no_open_draft(rule.versions)
-                db.add(RuleVersion(rule_id=rule.id, version_no=lifecycle.next_version_no(rule.versions),
-                                   authored_by=actor.id, change_reason=content.change_reason, **data))
+                rv = RuleVersion(rule_id=rule.id, version_no=lifecycle.next_version_no(rule.versions),
+                                 authored_by=b.created_by, change_reason=content.change_reason, **data)
+                db.add(rv)
                 db.flush()
+                log(db, actor, "rule.imported", "rule", item["id"], {"version": rv.version_no, "batch": str(b.id)})
             created.append(item["id"])
     except ApiError:
         db.rollback()

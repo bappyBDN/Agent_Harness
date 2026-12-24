@@ -209,6 +209,8 @@
   short_directive: When a server fetches a URL influenced by user input, allowlist scheme, host and port, resolve and reject internal addresses, and disable redirects to unvalidated targets.
   applies_when: {field: project.exposes_api, operator: eq, value: true}
   enforcement: {mode: review}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.ssrf-request-url]}, required: true}
   guides: [KB-SECURE-CONFIG]
   sources:
     - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-1.3.6, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
@@ -261,6 +263,8 @@
   priority: 65
   short_directive: Never log passwords, tokens, keys, session identifiers or full request bodies containing personal data; redact before logging and return generic error messages to clients.
   enforcement: {mode: review}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.secret-in-log]}, required: true}
   guides: [KB-SECURE-CONFIG]
   sources:
     - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-16.2.5, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
@@ -391,6 +395,8 @@
   short_directive: Map user input to files through an ID lookup or an allowlist; if a path must be built, resolve it and confirm it stays inside the intended base directory before opening it.
   rationale: 'Sequences such as ../ and absolute paths in user input read or overwrite arbitrary files (path traversal).'
   enforcement: {mode: review, mandatory: true, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.path-from-request]}, required: true}
   guides: [KB-WEB-SECURITY]
   sources:
     - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-V5 File Handling, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}

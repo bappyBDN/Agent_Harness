@@ -38,7 +38,7 @@ Requirements: Docker Engine with Compose v2.
 | `worker` | Publish worker (`uesh-admin worker`). It signs approved releases, then commits and tags them in the git registry on the `uesh-var` volume. |
 | `nginx` | nginx serving the built admin panel. It reverse-proxies `/api/` to the API, so the browser sees a single origin. It also sets the security headers, applies the 3 MiB upload limit, and overwrites `X-Forwarded-For` so clients cannot spoof their address. Bound to 127.0.0.1 only. |
 
-The `uesh-var` volume holds the release signing private key (`keys/release_signing.pem`) and the policy registry. Back it up. Anyone with the private key can sign releases that projects trust.
+The `uesh-keys` volume holds the release signing private key (`release_signing.pem`). It is mounted only into the `setup` and `worker` containers; the internet-facing `api` container reads only the public key (`uesh-var/keys/release_signing.pub`). The `uesh-var` volume holds the policy registry. Back up both. Anyone with the private key can sign releases that projects trust. Installs from before this change kept the key in `uesh-var`; `setup` moves it to `uesh-keys` on the next start.
 
 ### First steps in the panel
 
@@ -48,6 +48,14 @@ approved the same way on the next start, or with `docker compose exec api uesh-a
 --reviewer-email you@example.com`. Only content the system account wrote and nobody edited is approved; anything a
 person wrote or changed still needs a normal review. The rest of this section is the manual path
 (`UESH_APPROVE_CURATED=false`).
+
+**Updates to shipped content.** When a later UESH version changes a curated rule, guide, pack or agent (for example
+a new deterministic check bound to a rule), the next start creates a new **draft version** of it, authored by the
+system account. Approved versions are never modified. This only happens for content that only the system account
+ever wrote and that has no open draft. One exception: a pack a person saved again with exactly the shipped rules,
+pinning only system-authored rule versions, still follows new rule versions. A pack whose rule list someone changed
+is never updated. The new drafts then go through `approve-curated` (or a normal review) and a new signed release
+like everything else. Run `harness setup --update` in each project to move to it.
 
 The seed content arrives as **drafts authored by a disabled system account** ("UESH curated content (system)").
 Nobody can sign in as it, so the owner, or any security reviewer, can approve the drafts without breaking the

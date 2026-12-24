@@ -68,6 +68,33 @@ def create_owner(email: str = typer.Option(...), name: str = typer.Option("Owner
         typer.echo(f"owner {email} created")
 
 
+def _write_public_key(pub: str) -> None:
+    target = get_settings().public_key_file
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(pub + "\n", encoding="utf-8")
+
+
+def _ensure_key_layout() -> None:
+    """Move a key left at the old shared location, and make sure the public key file exists."""
+    import shutil
+
+    from uesh_core.signing import load_private_key, public_key_b64
+
+    s = get_settings()
+    legacy = s.legacy_signing_key_path
+    if legacy and legacy.exists() and legacy.resolve() != s.signing_key_path.resolve():
+        if s.signing_key_path.exists():
+            typer.echo(f"refused to move {legacy}: {s.signing_key_path} already exists; remove one by hand", err=True)
+        else:
+            s.signing_key_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(legacy, s.signing_key_path)
+            os.chmod(s.signing_key_path, 0o600)
+            legacy.unlink()
+            typer.echo(f"moved the signing key off the shared volume to {s.signing_key_path}")
+    if s.signing_key_path.exists():
+        _write_public_key(public_key_b64(load_private_key(s.signing_key_path)))
+
+
 @app.command("generate-signing-key")
 def generate_signing_key() -> None:
     """Create the Ed25519 release signing key (never overwrites)."""
@@ -82,6 +109,7 @@ def generate_signing_key() -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "wb") as fh:
         fh.write(pem)
+    _write_public_key(pub)
     typer.echo(f"private key written to {path} (keep it out of git; back it up securely)")
     typer.echo(f"public key (pin this in harness.yaml release.trusted_keys): {pub}")
     typer.echo(f"fingerprint: {key_fingerprint(pub)}")
@@ -138,6 +166,7 @@ def bootstrap(seed_content: bool = typer.Option(False, "--seed/--no-seed", help=
     from .models import User
 
     migrate()
+    _ensure_key_layout()
     if get_settings().signing_key_path.exists():
         typer.echo("signing key present")
     else:
@@ -282,7 +311,11 @@ def public_key() -> None:
     """Print the release public key to pin in projects."""
     from uesh_core.signing import key_fingerprint, load_private_key, public_key_b64
 
-    pub = public_key_b64(load_private_key(get_settings().signing_key_path))
+    s = get_settings()
+    if s.public_key_file.exists():
+        pub = s.public_key_file.read_text(encoding="utf-8").strip()
+    else:
+        pub = public_key_b64(load_private_key(s.signing_key_path))
     typer.echo(pub)
     typer.echo(f"fingerprint: {key_fingerprint(pub)}", err=True)
 

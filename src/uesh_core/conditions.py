@@ -254,6 +254,10 @@ def glob_problem(pattern: str) -> str | None:
         return "glob must not contain '..'"
     if re.search(r"[\[\]{}]", pattern):
         return "only *, ** and ? wildcards are supported"
+    # Many wildcards make matching backtrack exponentially: keep patterns simple.
+    segments = pattern.split("/")
+    if any(seg != "**" and seg.count("*") > 2 for seg in segments) or sum("*" in seg for seg in segments) > 6:
+        return "too many wildcards: at most 2 '*' per path part and 6 parts with wildcards"
     return None
 
 

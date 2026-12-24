@@ -60,11 +60,13 @@ def review(db: Session, actor: Actor, settings: Settings, version, entity_type: 
                        {"content_hash": version.content_hash})
     if compute_hash() != version.content_hash:
         raise conflict("CONTENT_TAMPERED", "Stored content no longer matches its submitted hash; resubmit")
-    if version.authored_by == actor.id and not (settings.allow_self_approval and settings.environment != "prod"):
+    if _contributed(db, actor, version, entity_type, entity_label) and not (
+            settings.allow_self_approval and settings.environment != "prod"):
         log(db, actor, f"{entity_type}.review_denied", entity_type, entity_label,
             {"reason": "self-approval"}, outcome="denied")
         db.commit()
-        raise ApiError(403, "SELF_APPROVAL_FORBIDDEN", "Authors cannot review their own changes")
+        raise ApiError(403, "SELF_APPROVAL_FORBIDDEN",
+                       "You wrote or edited this version, so someone else must review it")
     if decision == "rejected" and not note.strip():
         raise ApiError(422, "VALIDATION_FAILED", "A rejection needs a reason")
     version.state = decision
@@ -72,6 +74,23 @@ def review(db: Session, actor: Actor, settings: Settings, version, entity_type: 
     record_decision(db, version, decision, actor.id, version.content_hash, note)
     log(db, actor, f"{entity_type}.{decision}", entity_type, entity_label,
         {"version": version.version_no, "content_hash": version.content_hash, "note": note})
+
+
+def _contributed(db: Session, actor: Actor, version, entity_type: str, entity_label: str) -> bool:
+    """Did this person write any part of this version: as its author, by editing the draft, or by importing it?
+
+    Comparing only `authored_by` let someone edit another person's draft and then approve it alone.
+    """
+    if version.authored_by == actor.id:
+        return True
+    from sqlalchemy import select
+
+    from ..models import AuditLog
+
+    rows = db.execute(select(AuditLog.details).where(
+        AuditLog.entity_type == entity_type, AuditLog.entity_id == str(entity_label), AuditLog.actor_id == actor.id,
+        AuditLog.action.in_((f"{entity_type}.version_edited", f"{entity_type}.imported")))).scalars().all()
+    return any((d or {}).get("version") == version.version_no for d in rows)
 
 
 def record_decision(db: Session, target, decision: str, reviewer_id, content_hash: str, note: str) -> None:

@@ -179,7 +179,30 @@ def _validate_doc(d: dict[str, Any]) -> list[str]:
         errors.append("Creative Commons BY content requires attribution text")
     if "tags" in d and not (isinstance(d["tags"], list) and all(isinstance(t, str) for t in d["tags"])):
         errors.append("tags must be a list of strings")
+    # the same limits the editor applies (an import must not be a way around them; over-long values would also
+    # fail at the database with a 500 on PostgreSQL)
+    limits = {"title": 300, "source_url": 500, "source_path": 500, "license": 80, "attribution": 2000}
+    for field, most in limits.items():
+        if isinstance(d.get(field), str) and len(d[field]) > most:
+            errors.append(f"{field} longer than {most} characters")
+    if isinstance(d.get("tags"), list) and (len(d["tags"]) > 30 or any(len(t) > 60 for t in d["tags"]
+                                                                       if isinstance(t, str))):
+        errors.append("at most 30 tags of up to 60 characters")
+    commit = d.get("source_commit", "")
+    if commit and not (isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{1,64}", commit)):
+        errors.append("source_commit must be a lowercase hex commit id")
+    if d.get("confidentiality", "internal") not in ("public", "internal", "restricted"):
+        errors.append("confidentiality must be public, internal or restricted")
     return errors
+
+
+def load_yaml(text: str) -> Any:
+    """yaml.safe_load, but anchors and aliases are refused: a few hundred bytes of nested aliases expand to
+    gigabytes (a "billion laughs" document). The event scan builds no objects, so it is cheap."""
+    for event in yaml.parse(text, Loader=yaml.SafeLoader):
+        if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
+            raise yaml.YAMLError("YAML anchors and aliases are not allowed in imports")
+    return yaml.safe_load(text)
 
 
 def _safe_zip_entries(raw: bytes, max_entries: int, max_total: int) -> list[tuple[str, bytes]]:
@@ -259,7 +282,7 @@ def parse_rules(filename: str, raw: bytes) -> list[ParsedItem]:
     if lower.endswith(".json"):
         data = json.loads(body)
     elif lower.endswith((".yaml", ".yml")):
-        data = yaml.safe_load(body)  # safe_load: no object construction
+        data = load_yaml(body)  # safe_load, aliases refused
     else:
         raise ValueError("rule imports must be .json, .yaml or .yml")
     items = data.get("rules") if isinstance(data, dict) else data

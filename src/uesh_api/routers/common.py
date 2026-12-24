@@ -82,3 +82,8 @@ def approval_history(target) -> list[dict[str, Any]]:
     s = object_session(target)
     return [{"decision": a.decision, "content_hash": a.content_hash, "note": a.note, "decided_at": a.decided_at,
              "reviewer": user_label(s.get(User, a.reviewer_id) if s else None)} for a in target.approvals]
+
+
+def like_escape(text: str) -> str:
+    """Search text is matched literally: % and _ typed by a user are not wildcards."""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

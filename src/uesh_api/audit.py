@@ -45,14 +45,14 @@ def record(
     if db.get_bind().dialect.name == "postgresql":
         # serialise chain appends across concurrent transactions
         db.execute(text("SELECT pg_advisory_xact_lock(727274)"))
-    prev =db.execute(select(AuditLog.entry_hash).order_by(AuditLog.id.desc()).limit(1)).scalar()
+    prev = db.execute(select(AuditLog.entry_hash).order_by(AuditLog.id.desc()).limit(1)).scalar()
     entry = AuditLog(
         occurred_at=utcnow(),
         actor_id=getattr(actor, "id", None),
         actor_email=getattr(actor, "email", "") or "",
         action=action,
         entity_type=entity_type,
-        entity_id=str(entity_id),
+        entity_id=str(entity_id)[:80],  # column limit; a longer name (an upload filename) would fail the write
         outcome=outcome,
         request_id=request_id,
         ip=ip,

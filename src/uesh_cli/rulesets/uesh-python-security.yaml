@@ -98,10 +98,16 @@ rules:
     severity: WARNING
     message: Secret-looking value generated with the non-cryptographic random module. Use the secrets module (SEC-CRYPTO-002).
     patterns:
-      - pattern: $V = <... random.$F(...) ...>
+      - pattern-either:
+          - pattern: $V = <... random.$F(...) ...>
+          - pattern: '{..., $V: <... random.$F(...) ...>, ...}'
+          - pattern: $CALL(..., $V=<... random.$F(...) ...>, ...)
       - metavariable-regex:
           metavariable: $V
-          regex: (?i).*(token|secret|password|passwd|nonce|otp|salt|reset|api_?key|session).*
+          regex: (?i).*(token|secret|password|passwd|nonce|otp|salt|reset|api_?key|session|code).*
+      - metavariable-regex:
+          metavariable: $F
+          regex: ^(random|randint|randrange|choice|choices|getrandbits|sample|uniform)$
   - id: uesh.python.jwt-no-verify
     languages: [python]
     severity: ERROR
@@ -209,3 +215,104 @@ rules:
       A database field looks like it stores a full card number or security code (SEC-PAY-001). Never store these;
       keep only your payment provider's token and the last four digits.
     pattern-regex: (?i)\b(cvv2?|cvc2?|card_?num(ber)?|card_?no|security_?code)\b[^=\n]*=\s*(sa\.|db\.|models\.)?(Column|mapped_column|\w*Field)\(
+
+  # ---- taint rules: request data reaching an outbound call or a file operation, and secrets in logs
+  - id: uesh.python.ssrf-request-url
+    languages:
+    - python
+    severity: WARNING
+    message: A URL from the request reaches an outbound HTTP call (SEC-SSRF-001). An attacker can make the server
+      call internal services or cloud metadata. Allow only known hosts, or map user input to a fixed URL.
+    mode: taint
+    pattern-sources:
+    - pattern-either:
+      - pattern: request.args.get(...)
+      - pattern: request.args[...]
+      - pattern: request.values.get(...)
+      - pattern: request.form.get(...)
+      - pattern: request.form[...]
+      - pattern: request.GET.get(...)
+      - pattern: request.GET[...]
+      - pattern: request.POST.get(...)
+      - pattern: request.query_params.get(...)
+      - pattern: request.query_params[...]
+      - patterns:
+        - pattern-either:
+          - pattern-inside: "@$APP.$M(...)\ndef $F(..., $P, ...):\n    ...\n"
+          - pattern-inside: "@$APP.$M(...)\nasync def $F(..., $P, ...):\n    ...\n"
+        - metavariable-regex:
+            metavariable: $M
+            regex: ^(get|post|put|patch|delete|route|api_route)$
+        - pattern: $P
+    pattern-sinks:
+    - patterns:
+      - pattern-either:
+        - pattern: requests.$FN($URL, ...)
+        - pattern: httpx.$FN($URL, ...)
+        - pattern: $CLIENT.$FN($URL, ...)
+        - pattern: urllib.request.urlopen($URL, ...)
+      - metavariable-regex:
+          metavariable: $FN
+          regex: ^(get|post|put|patch|delete|head|options|request|stream|urlopen)$
+      - metavariable-regex:
+          metavariable: $CLIENT
+          regex: (?i)^(requests|httpx|client|http|session|http_client|httpclient|api_client|async_client|s|c)$
+      - focus-metavariable: $URL
+  - id: uesh.python.path-from-request
+    languages:
+    - python
+    severity: WARNING
+    message: A file path from the request reaches a file operation (SEC-PATH-001). Look the file up by ID, or use
+      os.path.basename / secure_filename and check the resolved path stays inside the base folder.
+    mode: taint
+    pattern-sources:
+    - pattern-either:
+      - pattern: request.args.get(...)
+      - pattern: request.args[...]
+      - pattern: request.values.get(...)
+      - pattern: request.form.get(...)
+      - pattern: request.GET.get(...)
+      - pattern: request.query_params.get(...)
+      - pattern: $FILE.filename
+      - patterns:
+        - pattern-either:
+          - pattern-inside: "@$APP.$M(...)\ndef $F(..., $P: str, ...):\n    ...\n"
+          - pattern-inside: "@$APP.$M(...)\nasync def $F(..., $P: str, ...):\n    ...\n"
+        - metavariable-regex:
+            metavariable: $M
+            regex: ^(get|post|put|patch|delete|route|api_route)$
+        - pattern: $P
+    pattern-sanitizers:
+    - pattern: os.path.basename(...)
+    - pattern: secure_filename(...)
+    - pattern: werkzeug.utils.secure_filename(...)
+    pattern-sinks:
+    - patterns:
+      - pattern-either:
+        - pattern: open($PATH, ...)
+        - pattern: FileResponse($PATH, ...)
+        - pattern: send_file($PATH, ...)
+        - pattern: send_from_directory($DIR, $PATH, ...)
+        - pattern: os.remove($PATH)
+        - pattern: os.unlink($PATH)
+        - pattern: shutil.rmtree($PATH, ...)
+        - pattern: Path($PATH)
+        - pattern: pathlib.Path($PATH)
+      - focus-metavariable: $PATH
+  - id: uesh.python.secret-in-log
+    languages:
+    - python
+    severity: WARNING
+    message: A password, token, key or card value is written to a log (SEC-LOG-001). Logs are widely readable and
+      kept for a long time; log an identifier instead.
+    patterns:
+    - pattern-either:
+      - pattern: $LOG.$LEVEL(..., $X, ...)
+      - pattern: $LOG.$LEVEL(..., f"...{$X}...", ...)
+      - pattern: print(..., $X, ...)
+    - metavariable-regex:
+        metavariable: $LEVEL
+        regex: ^(debug|info|warning|warn|error|exception|critical|log)$
+    - metavariable-regex:
+        metavariable: $X
+        regex: (?i)^(password|passwd|pwd|new_password|secret|client_secret|token|access_token|refresh_token|id_token|api_key|apikey|private_key|card_number|cvv|cvc|ssn)$

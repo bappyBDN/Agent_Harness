@@ -126,3 +126,58 @@ def test_one_command_sets_up_a_project_and_remembers_the_connection(login, setti
                           env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     assert plan.returncode == 0, plan.stdout + plan.stderr
     assert "SEC-SECRET-001" in (shop / ".harness" / "context" / "plan.md").read_text()
+
+
+def _harness(cwd: Path, home: Path, *args: str):
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "UESH_CONFIG_HOME": str(home)}
+    return subprocess.run([sys.executable, "-m", "uesh_cli.main", *args], cwd=cwd, capture_output=True, text=True,
+                          timeout=600, env=env)
+
+
+def test_a_cloned_project_cannot_supply_its_own_local_state_registry_or_connection(login, settings, tmp_path):
+    """Regression tests for the CLI security review: what a repository ships must not be trusted."""
+    _publish_release(login, settings)
+    home = tmp_path / "user-config"
+    shop = _project(tmp_path / "shop")
+    r = _setup(shop, home, "--source", str(settings.registry_path), "--trusted-key", settings._public_key,
+               "--adapter", "codex")
+    assert r.returncode == 0, r.stdout + r.stderr
+
+    # 1. a registry mirror carrying extra git settings (fsmonitor runs a program) is thrown away and re-cloned
+    mirror = shop / ".harness" / "cache" / "registry.git"
+    subprocess.run(["git", "config", "--file", str(mirror / "config"), "core.fsmonitor", "planted-command"], check=True)
+    r = _harness(shop, home, "sync")
+    assert r.returncode == 0, f"{r.returncode} {r.stdout!r} {r.stderr!r}"
+    planted = subprocess.run(["git", "config", "--file", str(mirror / "config"), "core.fsmonitor"],
+                             capture_output=True, text=True)
+    assert planted.stdout.strip() == ""
+
+    # 2. a file too large to scan is not silently left out: the gate cannot say PASS
+    subprocess.run(["git", "add", "-A"], cwd=shop, check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-qm", "init"],
+                   cwd=shop, check=True)
+    (shop / "big.py").write_text("x = 1\n" + "#" * 1_100_000 + "\n")
+    r = _harness(shop, home, "check", "--all", "--format", "json")
+    import json
+
+    report = json.loads(r.stdout)
+    assert report["scope"]["skipped"] and report["gate"] in ("INCOMPLETE", "BLOCKED"), report["gate"]
+    (shop / "big.py").unlink()
+
+    # 3. a repository that commits files inside .harness/ (attestations, guide index, mirror) is refused
+    (shop / ".harness" / ".gitignore").unlink()
+    subprocess.run(["git", "add", "-f", ".harness/session.db"], cwd=shop, check=True)
+    r = _harness(shop, home, "check", "--all")
+    assert r.returncode != 0 and "commits files inside .harness/" in (r.stdout + r.stderr)
+    subprocess.run(["git", "rm", "-q", "--cached", "-r", ".harness"], cwd=shop, check=True)
+
+    # 4. another project's harness.yaml does not become the remembered connection for new projects
+    other = _project(tmp_path / "cloned")
+    cfg = yaml.safe_load((shop / "harness.yaml").read_text())
+    cfg["policy"]["source"] = str(tmp_path / "attacker-registry")
+    cfg["policy"]["trusted_keys"] = [settings._public_key, "A" * 43 + "="]
+    (other / "harness.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
+    _setup(other, home, "--trusted-key", settings._public_key)  # fails to sync (no such registry): fine
+    connection = yaml.safe_load((home / "connection.yaml").read_text())
+    assert connection["source"] == Path(settings.registry_path).resolve().as_posix()
+    assert connection["trusted_keys"] == [settings._public_key]

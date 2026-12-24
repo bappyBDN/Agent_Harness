@@ -19,7 +19,9 @@ x-uesh-env: &uesh-env
   HOME: /tmp
   UESH_ALLOW_SELF_APPROVAL: "false"
   UESH_REGISTRY_PATH: /app/var/policy-registry
-  UESH_SIGNING_KEY_PATH: /app/var/keys/release_signing.pem
+  # The private key lives on its own volume, mounted only into setup and worker; the API reads the public key.
+  UESH_SIGNING_KEY_PATH: /app/keys/release_signing.pem
+  UESH_SIGNING_PUBLIC_KEY_PATH: /app/var/keys/release_signing.pub
   UESH_REGISTRY_REMOTE: ${UESH_REGISTRY_REMOTE:-}
 
 services:
@@ -51,8 +53,10 @@ services:
       # true: the owner approves the curated UESH rules, guides, packs and agents at install and a signed release
       # is published, recorded in approvals and the audit log. Set false to review every item in the panel.
       UESH_APPROVE_CURATED: ${UESH_APPROVE_CURATED:-true}
+      UESH_LEGACY_SIGNING_KEY_PATH: /app/var/keys/release_signing.pem
     volumes:
       - uesh-var:/app/var
+      - uesh-keys:/app/keys
     depends_on:
       db: {condition: service_healthy}
     networks: [backend]
@@ -83,6 +87,7 @@ services:
       <<: *uesh-env
     volumes:
       - uesh-var:/app/var
+      - uesh-keys:/app/keys
     depends_on:
       setup: {condition: service_completed_successfully}
     read_only: true
@@ -108,6 +113,7 @@ services:
 volumes:
   pgdata:
   uesh-var:
+  uesh-keys:
 
 networks:
   backend:

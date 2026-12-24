@@ -82,6 +82,19 @@ class ScanConfig(_M):
     max_file_bytes: int = Field(default=1_000_000, ge=1000, le=20_000_000)
     timeout_seconds: int = Field(default=300, ge=10, le=3600)
 
+    @field_validator("exclude")
+    @classmethod
+    def _safe_globs(cls, v: list[str]) -> list[str]:
+        from uesh_core.conditions import glob_problem
+
+        if len(v) > 100:
+            raise ValueError("at most 100 exclude patterns")
+        for pat in v:
+            problem = glob_problem(pat)
+            if problem:
+                raise ValueError(f"scan.exclude {pat!r}: {problem}")
+        return v
+
 
 class AgentConfig(_M):
     adapters: list[Literal["codex", "claude-code", "cursor", "copilot"]] = Field(default_factory=lambda: ["codex"])
@@ -147,8 +160,40 @@ def atomic_write(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
+class UnsafeStateError(SystemExit):
+    """Raised (and printed, exit code 1) when the project ships its own .harness/ folder."""
+
+
+_CHECKED_ROOTS: set[Path] = set()
+
+
+def _refuse_tracked_state(root: Path) -> None:
+    """`.harness/` is local-only. If git tracks anything in it, a repository is trying to supply its own registry
+    mirror (git config runs commands), review attestations, guide index or reports: refuse to use it."""
+    key = root.resolve()
+    if key in _CHECKED_ROOTS:
+        return
+    import subprocess
+
+    try:
+        res = subprocess.run(["git", "-c", "core.fsmonitor=false", "ls-files", "-z", "--", STATE_DIR], cwd=root,
+                             capture_output=True, text=True, timeout=60, shell=False)
+    except (OSError, subprocess.SubprocessError):
+        res = None
+    tracked = [f for f in (res.stdout.split("\0") if res and res.returncode == 0 else []) if f]
+    if tracked:
+        raise UnsafeStateError(
+            f"refused: this repository commits files inside {STATE_DIR}/ ({', '.join(tracked[:3])}"
+            f"{', ...' if len(tracked) > 3 else ''}). That folder must stay local: a committed copy could run "
+            f"commands or fake review results. Remove it from git (git rm -r --cached {STATE_DIR}) and try again.")
+    _CHECKED_ROOTS.add(key)
+
+
 def state_dir(root: Path) -> Path:
+    _refuse_tracked_state(root)
     d = root / STATE_DIR
+    if d.is_symlink():
+        raise UnsafeStateError(f"refused: {d} is a symbolic link; it must be a real folder inside the project")
     d.mkdir(exist_ok=True)
     gi = d / ".gitignore"
     if not gi.exists():

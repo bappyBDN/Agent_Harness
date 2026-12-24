@@ -163,6 +163,9 @@ def publish_release(release_id: str, idempotency_key: str = Header(..., alias="I
         r.state = "approved"  # explicit retry of a failed publish keeps the approved snapshot
     if r.state != "approved":
         raise conflict("INVALID_TRANSITION", f"Release is {r.state}; only approved releases can be published")
+    blockers = rel.publish_blockers(db, r)
+    if blockers:
+        raise conflict("RELEASE_STALE", "; ".join(blockers))
     active = db.execute(select(PublishJob).where(PublishJob.release_id == r.id,
                                                  PublishJob.state.in_(("queued", "running")))).scalar_one_or_none()
     if active:
@@ -200,11 +203,12 @@ def rollback(response: Response, release_id: str, body: CandidateIn, actor: Acto
 @router.get("/integrations/registry/status")
 def registry_status(_: Actor = Depends(require("read")), settings: Settings = Depends(get_settings),
                     db: Session = Depends(get_db)):
-    from uesh_core.signing import key_fingerprint, load_private_key, public_key_b64
+    from uesh_core.signing import key_fingerprint
 
-    key_ok, fingerprint, public_key = settings.signing_key_path.exists(), None, None
+    # Only the public key file: the API never opens the private signing key.
+    key_ok, fingerprint, public_key = settings.public_key_file.exists(), None, None
     if key_ok:
-        public_key = public_key_b64(load_private_key(settings.signing_key_path))
+        public_key = settings.public_key_file.read_text(encoding="utf-8").strip()
         fingerprint = key_fingerprint(public_key)
     latest = rel.latest_published(db)
     remote_url = None

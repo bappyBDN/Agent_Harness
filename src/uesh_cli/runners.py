@@ -74,7 +74,10 @@ def resolve_tool(cfg: HarnessConfig, name: str) -> str | None:
     if configured:
         p = Path(configured)
         return str(p) if p.is_file() else None
-    return shutil.which(name)
+    found = shutil.which(name)
+    if found and not Path(found).is_absolute():
+        return None  # resolved from the current folder (Windows): a project could plant its own "scanner"
+    return found
 
 
 def tool_version(path: str, name: str) -> str | None:
@@ -120,9 +123,15 @@ def build_scope(root: Path, cfg: HarnessConfig, paths: list[str], mode: str) -> 
 class Stage:
     """Copy in-scope files into a private temp dir so tools see exactly the scope and nothing else."""
 
+    # Scanner configuration and suppression files a project could use to switch its own checks off.
+    CONTROL_FILES = {".gitleaks.toml", ".gitleaksignore", ".semgrepignore", ".semgrep.yml", ".semgrep.yaml",
+                     ".bandit", ".gitleaks.yml"}
+
     def __init__(self, scope: Scope, files: list[str]):
         self.dir = Path(tempfile.mkdtemp(prefix="uesh-scan-"))
         for rel in files:
+            if rel.rsplit("/", 1)[-1].lower() in self.CONTROL_FILES:
+                continue
             dest = self.dir / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(scope.root / rel, dest)
@@ -179,8 +188,12 @@ def run_gitleaks(cfg: HarnessConfig, scope: Scope) -> RawRun:
     stage = Stage(scope, scope.files)
     report = stage.dir.parent / f"{stage.dir.name}-gitleaks.json"
     try:
+        no_ignores = stage.dir.parent / f"{stage.dir.name}-noignore"  # an empty folder: no .gitleaksignore
+        no_ignores.mkdir(exist_ok=True)
         p = run([path, "dir", str(stage.dir), "--report-format", "json", "--report-path", str(report), "--redact",
-                 "--no-banner", "--exit-code", "0", "--log-level", "error"], stage.dir, cfg.scan.timeout_seconds)
+                 "--no-banner", "--exit-code", "0", "--log-level", "error", "--ignore-gitleaks-allow",
+                 "--gitleaks-ignore-path", str(no_ignores), "--max-target-megabytes",
+                 str(max(1, -(-cfg.scan.max_file_bytes // 1_000_000)))], stage.dir, cfg.scan.timeout_seconds)
         if p.error or p.returncode != 0 or not report.exists():
             return RawRun(CheckStatus.CHECK_ERROR, version, p.error or f"gitleaks exited {p.returncode}: "
                           f"{p.stderr.strip()[:200]}", p.duration_ms, [], len(scope.files))
@@ -197,6 +210,7 @@ def run_gitleaks(cfg: HarnessConfig, scope: Scope) -> RawRun:
         return RawRun(CheckStatus.CHECK_ERROR, version, f"unparsable gitleaks report: {exc}", 0, [], len(scope.files))
     finally:
         report.unlink(missing_ok=True)
+        shutil.rmtree(stage.dir.parent / f"{stage.dir.name}-noignore", ignore_errors=True)
         stage.close()
 
 
@@ -213,21 +227,29 @@ def run_semgrep(cfg: HarnessConfig, scope: Scope, ruleset: str) -> RawRun:
     if early:
         return early
     stage = Stage(scope, targets)
+    # An empty ignore file: otherwise semgrep's built-in list silently skips tests/, vendor/ and similar folders.
+    (stage.dir / ".semgrepignore").write_text("", encoding="utf-8")
     try:
         p = run([path, "scan", "--config", str(rules_file), "--json", "--metrics", "off", "--disable-version-check",
-                 "--quiet", "--no-git-ignore", "--disable-nosem", "--timeout", "60", str(stage.dir)], stage.dir, cfg.scan.timeout_seconds)
+                 "--quiet", "--no-git-ignore", "--disable-nosem", "--timeout", "60",
+                 "--max-target-bytes", str(cfg.scan.max_file_bytes), str(stage.dir)], stage.dir,
+                cfg.scan.timeout_seconds)
         if p.error or p.returncode not in (0, 1):
             return RawRun(CheckStatus.CHECK_ERROR, version, p.error or f"semgrep exited {p.returncode}: "
                           f"{p.stderr.strip()[-300:]}", p.duration_ms, [], len(targets))
         data = json.loads(p.stdout)
-        fatal = [e for e in data.get("errors", []) if e.get("level") == "error"]
+        # error-level problems, and per-file timeouts (the file was not fully checked), make the check unreliable
+        fatal = [e for e in data.get("errors", []) if e.get("level") == "error"
+                 or "timeout" in str(e.get("type", "")).lower()]
         if fatal:
             return RawRun(CheckStatus.CHECK_ERROR, version, f"semgrep errors: {fatal[0].get('message', '')[:200]}",
                           p.duration_ms, [], len(targets))
         findings = []
         for r in data.get("results", []):
             check_id = r.get("check_id", "")
-            short = check_id[check_id.find("uesh."):] if "uesh." in check_id else check_id
+            # semgrep prefixes ids with the config file's folders; an install path with a `uesh` folder in it
+            # must not confuse this, so take the last occurrence
+            short = check_id[check_id.rfind("uesh."):] if "uesh." in check_id else check_id
             findings.append(Finding("semgrep.local", short, r.get("extra", {}).get("message", "")[:500],
                                     path=stage.rel(r.get("path", "")), line=r.get("start", {}).get("line"),
                                     tool_severity=r.get("extra", {}).get("severity", "").lower(),
@@ -281,8 +303,8 @@ def run_pytest_suite(cfg: HarnessConfig, root: Path, suite_id: str, evidence_dir
     missing = [p for p in suite.paths if not (root / p).exists()]
     if missing:
         return RawRun(CheckStatus.CHECK_ERROR, None, f"suite paths missing: {', '.join(missing)}", 0, [], 0)
-    p = run([python, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--no-header", "-rf", "--", *suite.paths],
-            root, suite.timeout_seconds)
+    p = run([python, "-m", "pytest", "-o", "addopts=", "-q", "-p", "no:cacheprovider", "--no-header", "-rf", "--",
+             *suite.paths], root, suite.timeout_seconds)
     version_proc = run([python, "-m", "pytest", "--version"], root, 60)
     m = re.search(r"(\d+\.\d+(\.\d+)?)", version_proc.stdout + version_proc.stderr)
     version = m.group(1) if m else None
@@ -293,6 +315,9 @@ def run_pytest_suite(cfg: HarnessConfig, root: Path, suite_id: str, evidence_dir
         return RawRun(CheckStatus.CHECK_ERROR, version, p.error, p.duration_ms, [], 0)
     summary = (p.stdout.strip().splitlines() or [""])[-1][:200]
     if p.returncode == 0:
+        if not re.search(r"\b[1-9]\d* passed", summary):  # every test skipped or deselected proves nothing
+            return RawRun(CheckStatus.CHECK_ERROR, version, f"no test passed: {summary}", p.duration_ms, [], 0,
+                          {"log": str(log_path)})
         return RawRun(CheckStatus.PASS, version, summary, p.duration_ms, [], 0, {"log": str(log_path)})
     if p.returncode == 1:
         failed = re.findall(r"^FAILED (\S+)", p.stdout, re.M)

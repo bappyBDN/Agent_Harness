@@ -84,6 +84,10 @@ def build_candidate(db: Session, actor_id, notes: str = "") -> Release:
             if dv.state != "approved":
                 errors.append(f"{rv.rule.public_id}@{rv.version_no} links {dv.document.public_id}@{dv.version_no} "
                               f"which is {dv.state}")
+            elif dv.confidentiality == "restricted":
+                # releases are copied to every project and to the registry remote: restricted text never ships
+                errors.append(f"{rv.rule.public_id}@{rv.version_no} links {dv.document.public_id}@{dv.version_no} "
+                              "which is restricted; restricted guides cannot be part of a release")
             elif dv.id not in guides:
                 guides[dv.id] = dv
                 items.append(ReleaseItem(artifact_kind="guide", document_version_id=dv.id))
@@ -198,6 +202,31 @@ def _claim(db: Session) -> PublishJob | None:
     return job
 
 
+class PublishBlocked(RuntimeError):
+    """The approved candidate is no longer safe to publish; retrying will not help."""
+
+
+def publish_blockers(db: Session, release: Release) -> list[str]:
+    """Reasons an approved candidate must not be published now (checked at request time and again by the worker).
+
+    - It was built on top of a release that is no longer the newest: publishing it would silently roll back
+      everything published since. Build a new candidate, or use a rollback candidate on purpose.
+    - It carries a waiver that has since been revoked or has expired.
+    """
+    problems = []
+    parent = (release.snapshot or {}).get("parent_release_key")
+    latest = latest_published(db)
+    if latest is not None and latest.id != release.id and parent != latest.release_key:
+        problems.append(f"built on {parent or 'no release'}, but {latest.release_key} has been published since; "
+                        "create a new candidate")
+    now = utcnow()
+    for exc in (release.snapshot or {}).get("exceptions", []):
+        row = db.execute(select(PolicyException).where(PolicyException.public_id == exc.get("id"))).scalar_one_or_none()
+        if row is None or row.state != "approved" or row.expires_at <= now:
+            problems.append(f"waiver {exc.get('id')} is no longer approved or has expired; create a new candidate")
+    return problems
+
+
 def run_publish(db: Session, settings: Settings, job: PublishJob) -> None:
     release = db.get(Release, job.release_id)
     assert release is not None
@@ -213,8 +242,10 @@ def run_publish(db: Session, settings: Settings, job: PublishJob) -> None:
         if snap.snapshot_hash() != release.snapshot_hash:
             raise RuntimeError("stored snapshot does not match its approved hash")
         ensure_registry(repo)
-
         existing = _tag_commit(repo, tag)
+        if not existing and (blockers := publish_blockers(db, release)):
+            raise PublishBlocked("; ".join(blockers))
+
         if existing:  # crash recovery: git already has this release; verify and reconcile
             _git(repo, "checkout", "-q", "main")
             verified = verify_release_dir(repo, [pub])
@@ -222,6 +253,9 @@ def run_publish(db: Session, settings: Settings, job: PublishJob) -> None:
                 raise RuntimeError(f"tag {tag} exists but working tree holds {verified.manifest.release_key}")
             commit = existing
             steps.append(f"reconciled existing tag {tag} at {commit[:12]}")
+            if settings.registry_remote:  # an earlier attempt may have failed at the push; pushing again is harmless
+                _git(repo, "push", settings.registry_remote, "main", tag)
+                steps.append("pushed to configured remote")
         else:
             files = build_release(snap, key, pub)
             files["README.md"] = README.format(key=release.release_key)
@@ -236,7 +270,7 @@ def run_publish(db: Session, settings: Settings, job: PublishJob) -> None:
             steps.append(f"committed {commit[:12] if commit else '?'} and tagged {tag}")
             if settings.registry_remote:
                 _git(repo, "push", settings.registry_remote, "main", tag)
-                steps.append(f"pushed to configured remote")
+                steps.append("pushed to configured remote")
 
         manifest_text = (repo / "manifest.json").read_bytes().decode().replace("\r\n", "\n")
         for prev in db.execute(select(Release).where(Release.state == "published")).scalars():
@@ -253,10 +287,10 @@ def run_publish(db: Session, settings: Settings, job: PublishJob) -> None:
         release = db.get(Release, job.release_id)
         message = str(exc)
         if isinstance(exc, subprocess.CalledProcessError):
-            message = f"git {exc.cmd[-1] if exc.cmd else ''} failed: {(exc.stderr or '')[:300]}"
+            message = f"git {_subcommand(exc.cmd)} failed: {_scrub(exc.stderr or '', settings)[:300]}"
         steps.append(f"attempt {job.attempts} failed: {message}")
         job.last_error, job.log, job.lease_until = message[:2000], steps, None
-        if job.attempts >= job.max_attempts:
+        if isinstance(exc, PublishBlocked) or job.attempts >= job.max_attempts:
             job.state, release.state, release.last_error = "failed", "failed", message[:2000]
         else:
             job.state = "queued"
@@ -265,6 +299,22 @@ def run_publish(db: Session, settings: Settings, job: PublishJob) -> None:
                      outcome="failed", details={"error": message[:500], "attempt": job.attempts})
         db.commit()
         log.warning("publish failed for %s: %s", release.release_key, message)
+
+
+def _subcommand(cmd) -> str:
+    args = list(cmd or [])[1:]
+    while len(args) >= 2 and args[0] == "-c":
+        args = args[2:]
+    return args[0] if args else ""
+
+
+def _scrub(text: str, settings: Settings) -> str:
+    """git error output is shown to every reader: never let a remote URL or credentials in it through."""
+    import re
+
+    if settings.registry_remote:
+        text = text.replace(settings.registry_remote, "<remote>")
+    return re.sub(r"://[^@/\s]+@", "://<redacted>@", text)
 
 
 def process_pending(factory: sessionmaker, settings: Settings, max_jobs: int = 10) -> int:

@@ -155,3 +155,108 @@ def test_set_superadmin_leaves_one_active_owner(app, monkeypatch):
     r = CliRunner().invoke(manage.app, ["set-superadmin", "--email", "boss@example.test"],
                            env={"UESH_SUPERADMIN_PASSWORD": "short"})
     assert r.exit_code == 1 and "12 characters" in r.output
+
+
+def test_changed_curated_content_becomes_a_new_version_but_local_changes_are_kept(app, login, settings, tmp_path):
+    import shutil
+
+    import yaml
+
+    from uesh_api.seed import approve_curated
+    from uesh_api.services.releases import process_pending
+
+    seed = tmp_path / "seed"
+    shutil.copytree(REPO / "seed", seed)
+    roots = [seed / "security", seed / "engineering"]
+    with dbmod.session_factory()() as s:
+        author = ensure_seed_author(s)
+        load_seeds(s, roots, author)
+        approve_curated(s, "owner@example.test")
+        s.commit()
+        again = load_seeds(s, roots, author)  # unchanged seed: nothing new, on every restart
+        s.commit()
+    assert again["updated"] == 0 and again["rules"] == 0
+    process_pending(dbmod.session_factory(), settings)
+
+    owner = login("owner")  # a person takes over SEC-XSS-001: later seed changes must not touch it
+    ok(owner.post("/rules/SEC-XSS-001/versions", json={"change_reason": "Our own wording"}), 201)
+
+    path = seed / "security" / "rules.yaml"
+    rules = yaml.safe_load(path.read_text(encoding="utf-8"))
+    for r in rules:
+        if r["public_id"] in ("SEC-SSRF-001", "SEC-XSS-001"):
+            r["short_directive"] = r["short_directive"] + " Changed in a later UESH version."
+    path.write_text(yaml.safe_dump(rules, sort_keys=False, allow_unicode=True), encoding="utf-8")
+
+    with dbmod.session_factory()() as s:
+        summary = load_seeds(s, roots, author)
+        s.commit()
+    assert summary["updated"] == 2  # SEC-SSRF-001 and the pack that holds it (security-web-api)
+    assert ok(owner.get("/rules/SEC-SSRF-001"))["latest"]["version"] == 2
+    xss = ok(owner.get("/rules/SEC-XSS-001"))
+    assert xss["latest"]["version"] == 2 and xss["latest"]["state"] == "draft"  # the owner's draft, untouched
+    detail = ok(owner.get("/rules/SEC-XSS-001/versions/2"))
+    assert "Changed in a later UESH version" not in detail["short_directive"]
+
+    with dbmod.session_factory()() as s:
+        result = approve_curated(s, "owner@example.test")
+        s.commit()
+    assert result["approved"]["rule"] == 1 and result["approved"]["pack"] == 1 and result["release"]
+    process_pending(dbmod.session_factory(), settings)
+    with dbmod.session_factory()() as s:
+        from sqlalchemy import select
+
+        from uesh_api.models import Release
+
+        rel = s.execute(select(Release).where(Release.release_key == result["release"])).scalar_one()
+        assert rel.state == "published"
+        ssrf = next(r for r in rel.snapshot["rules"] if r["id"] == "SEC-SSRF-001")
+        assert ssrf["version"] == 2 and "Changed in a later UESH version" in ssrf["short_directive"]
+
+
+def test_a_pack_a_person_resaved_unchanged_still_follows_curated_rules_but_a_changed_one_does_not(app, login, tmp_path):
+    import shutil
+
+    import yaml
+
+    from uesh_api.seed import approve_curated
+
+    seed = tmp_path / "seed"
+    shutil.copytree(REPO / "seed", seed)
+    roots = [seed / "security", seed / "engineering"]
+    with dbmod.session_factory()() as s:
+        author = ensure_seed_author(s)
+        load_seeds(s, roots, author)
+        approve_curated(s, "owner@example.test")
+        s.commit()
+    owner, reviewer = login("owner"), login("reviewer")
+
+    def resave(key, drop=None):
+        p = ok(owner.post(f"/packs/{key}/versions", json={"change_reason": "re-saved"}), 201)
+        v = p["versions"][-1]
+        items = [i for i in v["items"] if i["rule_id"] != drop]
+        p = ok(owner.patch(f"/packs/{key}/versions/{v['version']}", json={
+            "revision": v["revision"], "items": [{"rule_id": i["rule_id"], "version": i["version"]} for i in items]}))
+        v = p["versions"][-1]
+        p = ok(owner.post(f"/packs/{key}/versions/{v['version']}/submit", json={"revision": v["revision"]}))
+        v = p["versions"][-1]
+        ok(reviewer.post(f"/packs/{key}/versions/{v['version']}/review",
+                         json={"decision": "approved", "content_hash": v["content_hash"]}))
+
+    resave("security-web-api")  # same rules, same pins
+    resave("security-baseline", drop="SEC-PATH-001")  # the owner removed a rule: their pack now
+
+    path = seed / "security" / "rules.yaml"
+    rules = yaml.safe_load(path.read_text(encoding="utf-8"))
+    for r in rules:
+        if r["public_id"] in ("SEC-SSRF-001", "SEC-SECRET-001"):
+            r["short_directive"] += " Updated."
+    path.write_text(yaml.safe_dump(rules, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    with dbmod.session_factory()() as s:
+        summary = load_seeds(s, roots, author)
+        s.commit()
+    assert summary["updated"] == 3  # two rules and security-web-api; security-baseline is left alone
+    web = ok(owner.get("/packs/security-web-api"))["versions"][-1]
+    assert web["state"] == "draft" and {"rule_id": "SEC-SSRF-001", "version": 2} in [
+        {"rule_id": i["rule_id"], "version": i["version"]} for i in web["items"]]
+    assert ok(owner.get("/packs/security-baseline"))["versions"][-1]["state"] == "approved"

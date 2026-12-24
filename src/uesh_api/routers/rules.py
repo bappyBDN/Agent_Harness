@@ -17,7 +17,17 @@ from ..errors import ApiError, conflict, invalid, not_found
 from ..models import KnowledgeDocumentVersion, Rule, RuleCategory, RuleKnowledgeLink, RuleVersion, User
 from ..services import lifecycle
 from ..services.artifacts import rule_artifact, rule_hash
-from .common import In, Page, approval_history, created, parse_uuid, pydantic_errors, user_label, version_or_404
+from .common import (
+    In,
+    Page,
+    approval_history,
+    created,
+    like_escape,
+    parse_uuid,
+    pydantic_errors,
+    user_label,
+    version_or_404,
+)
 
 router = APIRouter()
 
@@ -73,7 +83,7 @@ class NewVersionIn(In):
 
 
 class CategoryIn(In):
-    key: str = Field(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){0,3}$")
+    key: str = Field(max_length=80, pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){0,3}$")
     name: str = Field(min_length=2, max_length=120)
     description: str = Field(default="", max_length=1000)
 
@@ -208,7 +218,8 @@ def list_rules(
     if lifecycle_ in ("active", "archived"):
         stmt = stmt.where(Rule.lifecycle == lifecycle_)
     if category:
-        stmt = stmt.where(or_(RuleCategory.key == category, RuleCategory.key.like(f"{category}.%")))
+        stmt = stmt.where(or_(RuleCategory.key == category,
+                              RuleCategory.key.like(f"{like_escape(category)}.%", escape="\\")))
     if q or severity or state or tag:
         sub = select(RuleVersion.rule_id)
         if severity:
@@ -218,9 +229,10 @@ def list_rules(
         if tag:
             sub = sub.where(cast(RuleVersion.tags, String).contains(f'"{tag.lower()}"'))
         if q:
-            like = f"%{q}%"
-            sub = sub.where(or_(RuleVersion.name.ilike(like), RuleVersion.short_directive.ilike(like),
-                                RuleVersion.rule_id.in_(select(Rule.id).where(Rule.public_id.ilike(like)))))
+            like = f"%{like_escape(q)}%"
+            sub = sub.where(or_(RuleVersion.name.ilike(like, escape="\\"),
+                                RuleVersion.short_directive.ilike(like, escape="\\"),
+                                RuleVersion.rule_id.in_(select(Rule.id).where(Rule.public_id.ilike(like, escape="\\")))))
         stmt = stmt.where(Rule.id.in_(sub))
     rows, total = page.apply(db, stmt)
     items = [rule_out(r) for r in rows]

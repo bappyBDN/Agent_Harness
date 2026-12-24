@@ -24,8 +24,9 @@ COPY seed ./seed
 RUN printf '#!/bin/sh\nexec python -m uesh_api.manage "$@"\n' > /usr/local/bin/uesh-admin \
  && chmod 755 /usr/local/bin/uesh-admin \
  && python -c "import uesh_api.main, uesh_api.manage" \
- && mkdir -p /app/var \
- && chown uesh:uesh /app/var
+ && mkdir -p /app/var /app/keys \
+ && chown uesh:uesh /app/var /app/keys \
+ && chmod 700 /app/keys
 
 USER uesh
 VOLUME ["/app/var"]

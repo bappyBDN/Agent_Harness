@@ -40,3 +40,30 @@ async def nested_sync_helper_ok():
 def sync_ok():
     time.sleep(1)
     return requests.get("https://example.test", timeout=5)
+
+
+@app.get("/slow")
+async def decorated_route_bad():
+    time.sleep(1)  # expect: uesh.python.blocking-call-in-async
+
+
+@router.post("/fast")
+async def decorated_route_ok():
+    await asyncio.sleep(1)
+
+
+@cli.command()
+def decorated_sync_ok():
+    time.sleep(1)
+
+
+async def comment_ok():
+    # time.sleep(1) would block here
+    await asyncio.sleep(1)
+
+
+async def multiline_signature_bad(
+    a,
+    b,
+) -> dict:
+    time.sleep(1)  # expect: uesh.python.blocking-call-in-async

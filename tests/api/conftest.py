@@ -28,6 +28,7 @@ def settings(tmp_path):
     key_path.parent.mkdir()
     pem, pub = generate_keypair()
     key_path.write_bytes(pem)
+    key_path.with_suffix(".pub").write_text(pub + "\n", encoding="utf-8")
     s = Settings(environment="test", database_url=os.environ.get("UESH_TEST_DATABASE_URL") or (
                                                                  f"sqlite:///{tmp_path / 'test.db'}"),
                  cookie_secure=False, registry_path=tmp_path / "registry", signing_key_path=key_path,

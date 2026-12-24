@@ -83,3 +83,49 @@ class Payment:
     cvv: Mapped[str] = mapped_column(String(4))  # expect: uesh.python.card-data-storage
     card_last4 = Column(String(4))
     provider_token = Column(String(64))
+
+
+def token_in_response_bad():
+    return {"token": str(random.random())}  # expect: uesh.python.insecure-random-token
+
+
+def otp_keyword_bad():
+    return send_sms(code=random.randint(100000, 999999))  # expect: uesh.python.insecure-random-token
+
+
+def jitter_ok():
+    delay = random.random()
+    return {"retry_after": delay}
+
+
+@app.get("/proxy")
+def proxy_bad(url: str):
+    return requests.get(url, timeout=5).text  # expect: uesh.python.ssrf-request-url
+
+
+@app.get("/items")
+def proxy_ok(item_id: int):
+    return requests.get("https://api.example.com/items", params={"id": item_id}, timeout=5).json()
+
+
+def flask_hook_bad():
+    return requests.post(request.args.get("hook"), json={}, timeout=5)  # expect: uesh.python.ssrf-request-url
+
+
+def cache_lookup_ok(name):
+    return cache.get(name)
+
+
+@app.get("/download")
+def download_bad(name: str):
+    return FileResponse(os.path.join("/srv/uploads", name))  # expect: uesh.python.path-from-request
+
+
+@app.get("/download2")
+def download_ok(name: str):
+    return FileResponse(os.path.join("/srv/uploads", os.path.basename(name)))
+
+
+def login_log_bad(email, password):
+    log.info("login for %s with %s", email, password)  # expect: uesh.python.secret-in-log
+    log.info("login ok for %s", email)

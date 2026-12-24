@@ -128,22 +128,10 @@ rules:
       A blocking call inside an async function stalls the event loop, so every request on this worker waits
       (ENG-SYS-004). Use await asyncio.sleep, an async HTTP client such as httpx.AsyncClient, or run the blocking
       work in a thread with asyncio.to_thread.
-    patterns:
-      - pattern-inside: |
-          async def $F(...):
-              ...
-      # A nested sync helper (e.g. run with asyncio.to_thread) may block. Limitation: an async function that
-      # defines one is skipped entirely, which can miss findings but never adds false ones.
-      - pattern-not-inside: |
-          async def $F(...):
-              ...
-              def $G(...):
-                  ...
-      - pattern-either:
-          - pattern: time.sleep(...)
-          - pattern: urllib.request.urlopen(...)
-          - patterns:
-              - pattern: requests.$M(...)
-              - metavariable-regex:
-                  metavariable: $M
-                  regex: ^(get|post|put|patch|delete|head|options|request)$
+    # A regex on purpose: semgrep's structural matching ignores the `async` keyword on decorated functions, so it
+    # cannot tell an `@app.get` async route from a sync one. This follows indentation instead: it reports the call
+    # line when the call sits in the body of an `async def` (decorated or not, multi-line signatures included).
+    # A nested sync helper ends the scan of that body, so helpers run with asyncio.to_thread are not reported;
+    # calls written after such a helper are missed (a false negative, never a false positive). Comments are skipped.
+    pattern-regex: '(?m)^([ \t]*)async[ \t]+def[ \t]+\w+[ \t]*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)[^\n:]*:[ \t]*(?:#[^\n]*)?\n(?:(?:(?![ \t]*(?:async[ \t]+)?def\b)\1[ \t]+[^\n]*|[ \t]*)\n)*?\1[ \t]+(?:[^\n#]*?[^\w.\n])?\K(?:time\.sleep|urllib\.request\.urlopen|requests\.(?:get|post|put|patch|delete|head|options|request))\('
+

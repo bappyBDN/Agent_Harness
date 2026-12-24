@@ -30,7 +30,9 @@ def load_seed(db: Session, root: Path, author_email: str) -> dict[str, int]:
     if user is None:
         raise SystemExit(f"user {author_email} not found")
     actor = Actor(user=user, session=None, permissions=permissions_for(user.role_keys), request_id="seed", ip="local")
-    summary = {"categories": 0, "collections": 0, "documents": 0, "rules": 0, "packs": 0, "agents": 0, "skipped": 0}
+    summary = {"categories": 0, "collections": 0, "documents": 0, "rules": 0, "packs": 0, "agents": 0, "skipped": 0,
+               "updated": 0}
+    curated = user.email == SEED_AUTHOR_EMAIL  # only the system account may turn seed changes into new versions
 
     for c in _load(root / "categories.yaml"):
         if not db.execute(select(RuleCategory).where(RuleCategory.key == c["key"])).scalar_one_or_none():
@@ -41,15 +43,23 @@ def load_seed(db: Session, root: Path, author_email: str) -> dict[str, int]:
             knowledge.create_collection(knowledge.CollectionIn(**c), actor, db)
             summary["collections"] += 1
     for d in _load(root / "guides.yaml"):
-        if db.execute(select(KnowledgeDocument).where(KnowledgeDocument.public_id == d["public_id"])).scalar_one_or_none():
-            summary["skipped"] += 1
+        existing = db.execute(select(KnowledgeDocument).where(KnowledgeDocument.public_id == d["public_id"])).scalar_one_or_none()
+        if existing:
+            if curated and _update_document(db, actor, existing, d, root):
+                summary["updated"] += 1
+            else:
+                summary["skipped"] += 1
             continue
         content = (root / "guides" / d.pop("file")).read_text(encoding="utf-8")
         knowledge.create_document(Response(), knowledge.DocCreateIn(**d, content=content), actor, db)
         summary["documents"] += 1
     for r in _load(root / "rules.yaml"):
-        if db.execute(select(Rule).where(Rule.public_id == r["public_id"])).scalar_one_or_none():
-            summary["skipped"] += 1
+        existing = db.execute(select(Rule).where(Rule.public_id == r["public_id"])).scalar_one_or_none()
+        if existing:
+            if curated and _update_rule(db, actor, existing, dict(r)):
+                summary["updated"] += 1
+            else:
+                summary["skipped"] += 1
             continue
         links = []
         for doc_id in r.pop("guides", []):
@@ -60,15 +70,23 @@ def load_seed(db: Session, root: Path, author_email: str) -> dict[str, int]:
         rules.create_rule(Response(), rules.RuleCreateIn(**r, knowledge_links=links), actor, db)
         summary["rules"] += 1
     for p in _load(root / "packs.yaml"):
-        if db.execute(select(RulePack).where(RulePack.key == p["key"])).scalar_one_or_none():
-            summary["skipped"] += 1
+        existing = db.execute(select(RulePack).where(RulePack.key == p["key"])).scalar_one_or_none()
+        if existing:
+            if curated and _update_pack(db, actor, existing, p["rules"]):
+                summary["updated"] += 1
+            else:
+                summary["skipped"] += 1
             continue
         items = [{"rule_id": rid, "version": 1} for rid in p.pop("rules")]
         policy.create_pack(Response(), policy.PackCreateIn(**p, items=items), actor, db)
         summary["packs"] += 1
     for a in _load(root / "agents.yaml"):
-        if db.execute(select(Agent).where(Agent.key == a["key"])).scalar_one_or_none():
-            summary["skipped"] += 1
+        existing = db.execute(select(Agent).where(Agent.key == a["key"])).scalar_one_or_none()
+        if existing:
+            if curated and _update_agent(db, actor, existing, a):
+                summary["updated"] += 1
+            else:
+                summary["skipped"] += 1
             continue
         try:
             policy.create_agent(Response(), policy.AgentCreateIn(**a), actor, db)
@@ -76,6 +94,120 @@ def load_seed(db: Session, root: Path, author_email: str) -> dict[str, int]:
         except ApiError as exc:
             raise SystemExit(f"agent {a['key']}: {exc.message} {exc.details}") from exc
     return summary
+
+
+# ----------------------------------------------------------------------------- curated updates
+# A later UESH version may change shipped content. The seed loader turns such a change into a NEW DRAFT version,
+# authored by the system account, but only for entities that nobody else ever wrote a version of and that have no
+# open draft: anything a person changed is theirs and is never overwritten. Drafts still need approval (by a
+# reviewer, or `approve-curated`), and approved versions are never modified.
+
+_UPDATE_NOTE = "UESH curated content update"
+
+
+def _curated_only(versions, actor: Actor) -> bool:
+    return all(v.authored_by == actor.id for v in versions) and not any(
+        v.state in ("draft", "in_review", "rejected") for v in versions)
+
+
+def _update_document(db: Session, actor: Actor, doc: KnowledgeDocument, d: dict, root: Path) -> bool:
+    from .routers import knowledge
+
+    if not _curated_only(doc.versions, actor):
+        return False
+    latest = doc.versions[-1]
+    want = {"title": d["title"], "content": (root / "guides" / d["file"]).read_text(encoding="utf-8"),
+            "tags": d.get("tags", []), "license": d["license"], "source_url": d.get("source_url", "")}
+    if all(getattr(latest, k) == v for k, v in want.items()):
+        return False
+    knowledge.new_document_version(Response(), doc.public_id, knowledge.NewVersionIn(change_reason=_UPDATE_NOTE),
+                                   actor, db)
+    db.refresh(doc)
+    v = doc.versions[-1]
+    fields = {f: getattr(v, f) for f in knowledge.DOC_FIELDS} | want
+    knowledge.patch_document_version(doc.public_id, v.version_no,
+                                     knowledge.DocPatchIn(**fields, revision=v.revision), actor, db)
+    return True
+
+
+def _update_rule(db: Session, actor: Actor, rule: Rule, r: dict) -> bool:
+    from .routers import rules
+
+    if rule.lifecycle == "archived" or not _curated_only(rule.versions, actor):
+        return False
+    links = []
+    for doc_id in r.pop("guides", []):
+        doc = db.execute(select(KnowledgeDocument).where(KnowledgeDocument.public_id == doc_id)).scalar_one()
+        links.append({"document_version_id": str(doc.versions[-1].id)})
+    if "applies_when" in r:
+        r["condition"] = r.pop("applies_when")
+    r.pop("public_id", None)
+    r.pop("category", None)
+    body = rules.RuleContentIn(**r, knowledge_links=links)
+    want = rules._validate_content(rule.public_id, rule.category.key, body)
+    latest = rule.versions[-1]
+    same_links = {str(k.document_version_id) for k in latest.knowledge_links} == {x["document_version_id"] for x in links}
+    if same_links and all(getattr(latest, k) == v for k, v in want.items()):
+        return False
+    rules.new_version(Response(), rule.public_id, rules.NewVersionIn(change_reason=_UPDATE_NOTE), actor, db)
+    db.refresh(rule)
+    v = rule.versions[-1]
+    rules.patch_version(rule.public_id, v.version_no,
+                        rules.RulePatchIn(**body.model_dump(exclude={"change_reason"}), revision=v.revision), actor, db)
+    return True
+
+
+def _update_pack(db: Session, actor: Actor, pack: RulePack, rule_ids: list[str]) -> bool:
+    """Pin the pack to the newest version of each of its seed rules (new rule versions are drafts until approved)."""
+    from .routers import policy
+
+    if any(v.state in ("draft", "in_review", "rejected") for v in pack.versions):
+        return False
+    latest = pack.versions[-1]
+    if not _curated_only(pack.versions, actor):
+        # A person saved a version of this pack. It is still curated content (and may follow new rule versions)
+        # only if it holds exactly the shipped rules and pins nothing but UESH-authored rule versions; a pack
+        # whose rule list someone changed is theirs and stays as it is.
+        same_rules = {i.rule_version.rule.public_id for i in latest.items} == set(rule_ids)
+        if not same_rules or any(i.rule_version.authored_by != actor.id for i in latest.items):
+            return False
+    want = []
+    for rid in rule_ids:
+        rule = db.execute(select(Rule).where(Rule.public_id == rid)).scalar_one()
+        # the newest approved version, or a curated draft about to be approved; never a person's open draft
+        usable = [v.version_no for v in rule.versions if v.state == "approved" or (
+            v.authored_by == actor.id and v.state in ("draft", "in_review"))]
+        if not usable:
+            return False
+        want.append((rid, max(usable)))
+    have = [(i.rule_version.rule.public_id, i.rule_version.version_no) for i in latest.items]
+    if sorted(want) == sorted(have):
+        return False
+    policy.new_pack_version(Response(), pack.key, policy.NewVersionIn(change_reason=_UPDATE_NOTE), actor, db)
+    db.refresh(pack)
+    v = pack.versions[-1]
+    policy.patch_pack_version(pack.key, v.version_no, policy.PackPatchIn(
+        revision=v.revision, items=[policy.PackItemIn(rule_id=rid, version=n) for rid, n in want]), actor, db)
+    return True
+
+
+def _update_agent(db: Session, actor: Actor, agent: Agent, a: dict) -> bool:
+    from .routers import policy
+
+    if not _curated_only(agent.versions, actor):
+        return False
+    content = {k: a[k] for k in ("instructions", "pack_keys", "collection_keys", "allowed_tools", "review_stages",
+                                 "token_budget", "model_policy") if k in a}
+    body = policy.AgentContentIn(**content)
+    want = policy._validate_agent(db, agent.key, agent.name, agent.role, body)
+    latest = agent.versions[-1]
+    if all(getattr(latest, k) == v for k, v in want.items()):
+        return False
+    policy.new_agent_version(Response(), agent.key, policy.NewVersionIn(change_reason=_UPDATE_NOTE), actor, db)
+    db.refresh(agent)
+    v = agent.versions[-1]
+    policy.patch_agent_version(agent.key, v.version_no, policy.AgentPatchIn(**content, revision=v.revision), actor, db)
+    return True
 
 
 DEFAULT_SEED_ROOTS = ("seed/security", "seed/engineering")
@@ -190,14 +322,15 @@ def approve_curated(db: Session, reviewer_email: str, *, release: bool = True) -
     approved: dict[str, int] = {}
     skipped: list[str] = []
     for entity_type, model, label, compute in kinds:
-        edited = set(db.execute(select(AuditLog.entity_id).where(
-            AuditLog.entity_type == entity_type, AuditLog.action.in_(
-                (f"{entity_type}.updated", f"{entity_type}.version_edited", f"{entity_type}.draft_saved")))).scalars())
+        edits = db.execute(select(AuditLog.entity_id, AuditLog.details).where(
+            AuditLog.entity_type == entity_type, AuditLog.actor_id != system.id, AuditLog.action.in_(
+                (f"{entity_type}.updated", f"{entity_type}.version_edited", f"{entity_type}.draft_saved")))).all()
+        edited = {(eid, (details or {}).get("version")) for eid, details in edits}
         count = 0
         for v in db.execute(select(model).where(model.state.in_(("draft", "in_review")),
                                                 model.authored_by == system.id)).scalars().all():
             name = label(v)
-            if name in edited:
+            if (name, v.version_no) in edited or (name, None) in edited:
                 skipped.append(f"{entity_type} {name} (edited by a person; review it in the panel)")
                 continue
             if entity_type == "pack" and any(i.rule_version.state != "approved" for i in v.items):

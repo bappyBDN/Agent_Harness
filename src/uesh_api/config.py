@@ -29,6 +29,14 @@ class Settings(BaseSettings):
     registry_path: Path = Path("./var/policy-registry")
     registry_remote: str | None = None  # optional git remote to push release tags to
     signing_key_path: Path = Path("./var/keys/release_signing.pem")
+    # The public half, written next to the private key at generation. The API reads only this file; in Docker the
+    # private key sits on a volume mounted into the setup and worker containers alone.
+    signing_public_key_path: Path | None = None
+    legacy_signing_key_path: Path | None = None  # Docker only: where older installs kept the key (moved at setup)
+
+    @property
+    def public_key_file(self) -> Path:
+        return self.signing_public_key_path or self.signing_key_path.with_suffix(".pub")
     run_worker_in_process: bool = True
 
     # Limits
