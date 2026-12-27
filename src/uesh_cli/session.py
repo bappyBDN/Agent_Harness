@@ -33,6 +33,12 @@ CREATE TABLE IF NOT EXISTS context_memory (
 CREATE TABLE IF NOT EXISTS token_usage (
   id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, stage TEXT, provider TEXT, input_tokens INTEGER,
   output_tokens INTEGER, measurement_source TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, run_id TEXT, diff_hash TEXT, runner TEXT,
+  runner_version TEXT, runner_verified INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL,
+  authoritative INTEGER NOT NULL DEFAULT 0 CHECK (authoritative = 0), network_isolation TEXT, message TEXT,
+  findings TEXT, input_tokens INTEGER, output_tokens INTEGER, token_source TEXT, cost_usd REAL, cost_source TEXT,
+  budget TEXT, duration_ms INTEGER, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, event_type TEXT NOT NULL, payload TEXT, created_at TEXT NOT NULL);
 """
@@ -103,6 +109,34 @@ class SessionStore:
                         "measurement_source,created_at) VALUES (?,?,?,?,?,?,?)",
                         (sid, stage, None, input_tokens, None, "estimate_chars_div_4", now()))
         self.db.commit()
+
+    def record_agent_run(self, sid: str, review: dict[str, Any], run_id: str | None = None) -> None:
+        """Store an advisory AI review: the parsed, scrubbed result only - never the packet or the raw reply.
+        `authoritative` is fixed at 0 by a CHECK constraint."""
+        tokens, cost = review["tokens"], review["cost_usd"]
+        self.db.execute(
+            "INSERT INTO agent_runs (session_id,run_id,diff_hash,runner,runner_version,runner_verified,status,"
+            "authoritative,network_isolation,message,findings,input_tokens,output_tokens,token_source,cost_usd,"
+            "cost_source,budget,duration_ms,created_at) VALUES (?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?)",
+            (sid, run_id, review["diff_hash"], review["runner"], review["runner_version"],
+             int(bool(review["runner_verified"])), review["status"], review["network_isolation"],
+             review["message"][:2000], json.dumps(review["findings"])[:50000], tokens["input"], tokens["output"],
+             tokens["source"], cost["value"], cost["source"], json.dumps(review["budget"]), review["duration_ms"],
+             now()))
+        if tokens["input"] is not None or tokens["output"] is not None:
+            self.db.execute("INSERT INTO token_usage (session_id,stage,provider,input_tokens,output_tokens,"
+                            "measurement_source,created_at) VALUES (?,?,?,?,?,?,?)",
+                            (sid, "ai_review", review["runner"], tokens["input"], tokens["output"], tokens["source"],
+                             now()))
+        self.db.commit()
+
+    def agent_runs(self, limit: int = 20) -> list[dict[str, Any]]:
+        cur = self.db.execute("SELECT id, session_id, run_id, diff_hash, runner, runner_version, runner_verified, "
+                              "status, authoritative, network_isolation, message, findings, input_tokens, "
+                              "output_tokens, token_source, cost_usd, cost_source, budget, duration_ms, created_at "
+                              "FROM agent_runs ORDER BY id DESC LIMIT ?", (limit,))
+        cols = [c[0] for c in cur.description]
+        return [dict(zip(cols, row)) for row in cur.fetchall()]
 
     def last_run(self) -> dict[str, Any] | None:
         row = self.db.execute("SELECT run_id, gate_status, report_path, completed_at FROM validation_runs "

@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from uesh_core.agent_review import scrub_secrets
 from uesh_core.canonical import sha256_bytes
 from uesh_core.conditions import glob_match
 from uesh_core.gate import CheckResult, CheckStatus, Finding, check_key
@@ -35,10 +36,14 @@ MAX_OUTPUT = 20 * 1024 * 1024
 
 def _min_env() -> dict[str, str]:
     keep = ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "TEMP", "TMP", "HOME", "USERPROFILE", "APPDATA",
-            "LOCALAPPDATA", "COMSPEC", "PATHEXT", "LANG", "LC_ALL")
+            "LOCALAPPDATA", "COMSPEC", "PATHEXT", "LANG", "LC_ALL",
+            # network settings the dependency audits need behind a company proxy or TLS-inspecting gateway
+            "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+            "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS")
     env = {k: v for k, v in os.environ.items() if k in keep}
     env.update({"SEMGREP_SEND_METRICS": "off", "SEMGREP_ENABLE_VERSION_CHECK": "0", "PYTHONDONTWRITEBYTECODE": "1",
-                "PYTHONIOENCODING": "utf-8", "NO_COLOR": "1"})
+                "PYTHONIOENCODING": "utf-8", "NO_COLOR": "1", "npm_config_update_notifier": "false",
+                "npm_config_fund": "false"})
     return env
 
 
@@ -83,25 +88,55 @@ def _in_tools_dir(root: Path, name: str) -> str | None:
     return None
 
 
-def resolve_tool(cfg: HarnessConfig, name: str) -> str | None:
-    """harness.yaml `tools:`, then UESH_TOOLS_DIR, then the harness's own .tools/, then PATH."""
+# Tools whose output decides checks. A path to one of them in harness.yaml must not lead into the project being
+# checked (a pull request could add its own "scanner" that always reports clean). `python` (for test suites) may
+# be the project's own virtualenv: running the project's tests executes project code by definition.
+SCANNERS = frozenset({"gitleaks", "semgrep", "bandit", "pip-audit", "npm"})
+
+
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except (ValueError, OSError):
+        return False
+
+
+def locate_tool(cfg: HarnessConfig, name: str, root: Path | None = None) -> tuple[str | None, str | None]:
+    """(path, note). Order: harness.yaml `tools:`, UESH_TOOLS_DIR, the harness's own .tools/, then PATH.
+
+    In CI trust mode (UESH_TRUSTED_KEYS set) harness.yaml belongs to the pull request, so its scanner paths are
+    ignored and scanners come only from the runner's own folders and PATH.
+    """
+    from .config import trusted_keys_override
+
     configured = cfg.tools.get(name)  # type: ignore[arg-type]
-    if configured:
+    if configured and not (name in SCANNERS and trusted_keys_override() is not None):
         p = Path(configured)
-        return str(p) if p.is_file() else None
-    for root in (os.environ.get(TOOLS_DIR_ENV), BUNDLED_TOOLS_DIR):
-        if root and Path(root).is_absolute():
-            found_in_dir = _in_tools_dir(Path(root), name)
+        if name in SCANNERS and not p.is_absolute():
+            return None, f"harness.yaml tools.{name} must be an absolute path outside the project (refused)"
+        if name in SCANNERS and root is not None and _inside(p, root):
+            return None, f"harness.yaml tools.{name} points inside the project being checked (refused)"
+        return (str(p), None) if p.is_file() else (None, f"harness.yaml tools.{name} does not exist")
+    for root_dir in (os.environ.get(TOOLS_DIR_ENV), BUNDLED_TOOLS_DIR):
+        if root_dir and Path(root_dir).is_absolute():
+            found_in_dir = _in_tools_dir(Path(root_dir), name)
             if found_in_dir:
-                return found_in_dir
+                return found_in_dir, None
     found = shutil.which(name)
     if found and not Path(found).is_absolute():
-        return None  # resolved from the current folder (Windows): a project could plant its own "scanner"
-    return found
+        return None, "resolved from the current folder (refused)"  # Windows: a project could plant a "scanner"
+    if found and name in SCANNERS and root is not None and _inside(Path(found), root):
+        return None, f"{name} on PATH is inside the project being checked (refused)"
+    return found, None
+
+
+def resolve_tool(cfg: HarnessConfig, name: str, root: Path | None = None) -> str | None:
+    return locate_tool(cfg, name, root)[0]
 
 
 def tool_version(path: str, name: str) -> str | None:
-    args = {"gitleaks": ["version"], "semgrep": ["--version"], "bandit": ["--version"]}.get(name, ["--version"])
+    args = {"gitleaks": ["version"]}.get(name, ["--version"])
     p = run([path, *args], Path.cwd(), 60)
     m = re.search(r"(\d+\.\d+(\.\d+)?)", (p.stdout or "") + (p.stderr or ""))
     return m.group(1) if m else None
@@ -145,7 +180,7 @@ class Stage:
 
     # Scanner configuration and suppression files a project could use to switch its own checks off.
     CONTROL_FILES = {".gitleaks.toml", ".gitleaksignore", ".semgrepignore", ".semgrep.yml", ".semgrep.yaml",
-                     ".bandit", ".gitleaks.yml"}
+                     ".bandit", ".gitleaks.yml", ".npmrc", ".yarnrc", ".yarnrc.yml", "pip.conf", "pip.ini", ".pypirc"}
 
     def __init__(self, scope: Scope, files: list[str]):
         self.dir = Path(tempfile.mkdtemp(prefix="uesh-scan-"))
@@ -179,17 +214,20 @@ class RawRun:
     findings: list[Finding]
     files_scanned: int
     evidence: dict[str, Any] = field(default_factory=dict)
+    # Set when part of the scope could not be checked: a binding with no matching findings then reports this
+    # status instead of PASS (e.g. one lockfile audited, another unreadable or offline).
+    incomplete: CheckStatus | None = None
 
 
 def _not_run(msg: str) -> RawRun:
     return RawRun(CheckStatus.NOT_RUN, None, msg, 0, [], 0)
 
 
-def _prepare(cfg: HarnessConfig, name: str) -> tuple[str | None, str | None, RawRun | None]:
+def _prepare(cfg: HarnessConfig, name: str, root: Path | None = None) -> tuple[str | None, str | None, RawRun | None]:
     spec = next(s for s in CATALOG.values() if s.tool == name)
-    path = resolve_tool(cfg, name)
+    path, note = locate_tool(cfg, name, root)
     if path is None:
-        return None, None, _not_run(f"{name} not installed (run `harness doctor`)")
+        return None, None, _not_run(note or f"{name} not installed (run `harness doctor`)")
     version = tool_version(path, name)
     if version is None:
         return None, None, RawRun(CheckStatus.CHECK_ERROR, None, f"could not determine {name} version", 0, [], 0)
@@ -202,7 +240,7 @@ def _prepare(cfg: HarnessConfig, name: str) -> tuple[str | None, str | None, Raw
 def run_gitleaks(cfg: HarnessConfig, scope: Scope) -> RawRun:
     if not scope.files:
         return RawRun(CheckStatus.NO_TARGETS, None, "no files in scope", 0, [], 0)
-    path, version, early = _prepare(cfg, "gitleaks")
+    path, version, early = _prepare(cfg, "gitleaks", scope.root)
     if early:
         return early
     stage = Stage(scope, scope.files)
@@ -243,7 +281,7 @@ def run_semgrep(cfg: HarnessConfig, scope: Scope, ruleset: str) -> RawRun:
     rules_file = RULESET_DIR / f"{ruleset}.yaml"
     if not rules_file.is_file():
         return RawRun(CheckStatus.CHECK_ERROR, None, f"bundled ruleset {ruleset} missing", 0, [], 0)
-    path, version, early = _prepare(cfg, "semgrep")
+    path, version, early = _prepare(cfg, "semgrep", scope.root)
     if early:
         return early
     stage = Stage(scope, targets)
@@ -290,7 +328,7 @@ def run_bandit(cfg: HarnessConfig, scope: Scope) -> RawRun:
     targets = scope.matching(PY_EXT)
     if not targets:
         return RawRun(CheckStatus.NO_TARGETS, None, "no Python files in scope", 0, [], 0)
-    path, version, early = _prepare(cfg, "bandit")
+    path, version, early = _prepare(cfg, "bandit", scope.root)
     if early:
         return early
     stage = Stage(scope, targets)
@@ -351,6 +389,265 @@ def run_pytest_suite(cfg: HarnessConfig, root: Path, suite_id: str, evidence_dir
     return RawRun(CheckStatus.CHECK_ERROR, version, f"pytest exited {p.returncode}: {summary}", p.duration_ms, [], 0)
 
 
+# --------------------------------------------------------------------------- dependency audits
+
+PY_TRIGGERS = ("pyproject.toml", "setup.py", "setup.cfg", "Pipfile", "Pipfile.lock", "poetry.lock", "uv.lock",
+               "pdm.lock", "pylock.toml")
+PY_UNREADABLE_LOCKS = ("poetry.lock", "uv.lock", "Pipfile.lock", "pdm.lock", "pylock.toml")
+REQUIREMENTS_RE = re.compile(r"^requirements[^/]*\.txt$", re.I)
+NPM_LOCKS = ("npm-shrinkwrap.json", "package-lock.json")
+NPM_UNREADABLE_LOCKS = ("yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb")
+NPM_RANK = {"info": 0, "low": 1, "moderate": 2, "high": 3, "critical": 4}
+OFFLINE_HINTS = ("ConnectionError", "Max retries", "NameResolution", "getaddrinfo", "ENOTFOUND", "ECONNREFUSED",
+                 "EAI_AGAIN", "ETIMEDOUT", "ECONNRESET", "timed out", "Temporary failure in name resolution")
+
+
+def _base(rel: str) -> str:
+    return rel.rsplit("/", 1)[-1]
+
+
+def _dir(rel: str) -> str:
+    return rel.rsplit("/", 1)[0] if "/" in rel else ""
+
+
+def _join(d: str, name: str) -> str:
+    return f"{d}/{name}" if d else name
+
+
+def _offline(text: str) -> bool:
+    return any(h in text for h in OFFLINE_HINTS)
+
+
+def _tool_error(text: str, tool: str) -> str:
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.startswith("WARNING")]
+    last = scrub_secrets(lines[-1] if lines else "no output")[:240]
+    hint = "could not reach the advisory service (offline or blocked?): " if _offline(text) else ""
+    return f"{tool}: {hint}{last}"
+
+
+def _pyproject_has_dependencies(path: Path) -> bool:
+    import tomllib
+
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return True  # unreadable: cannot show there is nothing to audit
+    project = data.get("project", {})
+    poetry = {k: v for k, v in data.get("tool", {}).get("poetry", {}).get("dependencies", {}).items() if k != "python"}
+    return bool(project.get("dependencies") or project.get("optional-dependencies") or poetry)
+
+
+def _manifest_dirs(scope: Scope, triggers: tuple[str, ...], requirements: bool = False) -> list[str]:
+    dirs = set()
+    for f in scope.files:
+        if "node_modules/" in f or f.startswith("node_modules"):
+            continue
+        if _base(f) in triggers or (requirements and REQUIREMENTS_RE.match(_base(f))):
+            dirs.add(_dir(f))
+    return sorted(dirs)
+
+
+def run_pip_audit(cfg: HarnessConfig, scope: Scope) -> RawRun:
+    """Audit pinned requirements files next to any Python manifest in scope. Never installs anything."""
+    dirs = _manifest_dirs(scope, PY_TRIGGERS, requirements=True)
+    if not dirs:
+        return RawRun(CheckStatus.NO_TARGETS, None, "no Python dependency manifests in scope", 0, [], 0)
+    audits: dict[str, list[str]] = {}
+    unaudited: list[str] = []
+    for d in dirs:
+        folder = scope.root / d if d else scope.root
+        reqs = sorted(_join(d, p.name) for p in folder.glob("requirements*.txt")
+                      if p.is_file() and not p.is_symlink() and REQUIREMENTS_RE.match(p.name))
+        if reqs:
+            audits[d] = reqs
+            continue
+        locks = [n for n in PY_UNREADABLE_LOCKS if (folder / n).is_file()]
+        if locks:
+            unaudited.append(f"{_join(d, locks[0])} (pip-audit reads pinned requirements files; export one, e.g. "
+                             f"`uv export` or `poetry export`)")
+        elif (folder / "pyproject.toml").is_file() and _pyproject_has_dependencies(folder / "pyproject.toml"):
+            unaudited.append(f"{_join(d, 'pyproject.toml')} (dependencies are not pinned: commit a lock or a pinned "
+                             f"requirements file)")
+        elif any((folder / n).is_file() for n in ("setup.py", "setup.cfg", "Pipfile")):
+            unaudited.append(f"{d or '.'} (setup.py/setup.cfg/Pipfile dependencies cannot be audited without a "
+                             f"pinned requirements file)")
+    if not audits and not unaudited:
+        return RawRun(CheckStatus.NO_TARGETS, None, "no Python dependencies to audit", 0, [], 0)
+    if not audits:
+        return RawRun(CheckStatus.NOT_RUN, None, "not audited: " + "; ".join(unaudited), 0, [], 0)
+    path, version, early = _prepare(cfg, "pip-audit", scope.root)
+    if early:
+        return early
+    findings: list[Finding] = []
+    errors: list[str] = []
+    skipped: list[str] = []
+    files = [f for reqs in audits.values() for f in reqs]
+    stage = Stage(scope, [])
+    start = time.monotonic()
+    try:
+        for d, reqs in audits.items():
+            for rel in reqs:  # copy every requirements file of the folder, so `-r other.txt` includes resolve
+                dest = stage.dir / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(scope.root / rel, dest)
+        for rel in files:
+            p = run([path, "-r", Path(rel).name, "--disable-pip", "--no-deps", "--format", "json",
+                     "--progress-spinner", "off", "--timeout", "30"],
+                    (stage.dir / _dir(rel)) if _dir(rel) else stage.dir, cfg.scan.timeout_seconds)
+            try:
+                data = json.loads(p.stdout) if p.stdout.strip() else None
+            except json.JSONDecodeError:
+                data = None
+            if p.error or not isinstance(data, dict) or "dependencies" not in data:
+                errors.append(f"{rel}: {p.error or _tool_error(p.stderr, 'pip-audit')}")
+                continue
+            seen = set()
+            for dep in data["dependencies"]:
+                if dep.get("skip_reason"):
+                    skipped.append(f"{rel}: {dep.get('name')} ({str(dep['skip_reason'])[:80]})")
+                for v in dep.get("vulns") or []:
+                    key = (dep.get("name"), v.get("id"))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    aliases = [a for a in v.get("aliases") or [] if a != v.get("id")][:3]
+                    fixes = ", ".join(v.get("fix_versions") or []) or "no fixed release yet"
+                    findings.append(Finding(
+                        "pip-audit.python", str(v.get("id", "vulnerability")),
+                        f"{dep.get('name')} {dep.get('version')}: {v.get('id')}"
+                        + (f" ({', '.join(aliases)})" if aliases else "") + f"; fixed in {fixes}",
+                        path=rel, tool_severity="unknown", confidence="advisory_database"))
+    finally:
+        stage.close()
+    problems = errors + [f"skipped {s}" for s in skipped] + [f"not audited: {u}" for u in unaudited]
+    message = f"{len(findings)} known vulnerabilit{'y' if len(findings) == 1 else 'ies'} in {len(files)} file(s)"
+    if problems:
+        message += "; " + "; ".join(problems)[:600]
+    duration = int((time.monotonic() - start) * 1000)
+    incomplete = CheckStatus.CHECK_ERROR if (errors or skipped) else (CheckStatus.NOT_RUN if unaudited else None)
+    if findings:
+        return RawRun(CheckStatus.FAIL, version, message, duration, findings, len(files), incomplete=incomplete)
+    if incomplete:
+        return RawRun(incomplete, version, message, duration, [], len(files))
+    return RawRun(CheckStatus.PASS, version, message, duration, [], len(files))
+
+
+def _package_has_dependencies(path: Path) -> bool:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return True
+    return any(data.get(k) for k in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies"))
+
+
+def run_npm_audit(cfg: HarnessConfig, scope: Scope, omit_dev: bool = False) -> RawRun:
+    """`npm audit --package-lock-only` per package folder in scope: no install, no scripts, no project .npmrc."""
+    dirs = _manifest_dirs(scope, ("package.json", *NPM_LOCKS, *NPM_UNREADABLE_LOCKS))
+    if not dirs:
+        return RawRun(CheckStatus.NO_TARGETS, None, "no Node dependency manifests in scope", 0, [], 0)
+    audits: dict[str, str] = {}
+    unaudited: list[str] = []
+    findings: list[Finding] = []
+    for d in dirs:
+        folder = scope.root / d if d else scope.root
+        lock = next((n for n in NPM_LOCKS if (folder / n).is_file() and not (folder / n).is_symlink()), None)
+        other = next((n for n in NPM_UNREADABLE_LOCKS if (folder / n).is_file()), None)
+        if lock:
+            audits[d] = lock
+        elif other:
+            unaudited.append(f"{_join(d, other)} (npm audit reads package-lock.json / npm-shrinkwrap.json only)")
+        elif (folder / "package.json").is_file() and _package_has_dependencies(folder / "package.json"):
+            findings.append(Finding("npm-audit.node", "missing-lockfile",
+                                    "package.json declares dependencies but no lockfile is committed "
+                                    "(SEC-DEP-001: commit package-lock.json)",
+                                    path=_join(d, "package.json"), tool_severity="moderate",
+                                    confidence="deterministic"))
+    if not audits:
+        if findings:
+            return RawRun(CheckStatus.FAIL, None, f"{len(findings)} package folder(s) without a lockfile", 0,
+                          findings, 0, incomplete=CheckStatus.NOT_RUN if unaudited else None)
+        if unaudited:
+            return RawRun(CheckStatus.NOT_RUN, None, "not audited: " + "; ".join(unaudited), 0, [], 0)
+        return RawRun(CheckStatus.NO_TARGETS, None, "no Node dependencies to audit", 0, [], 0)
+    path, version, early = _prepare(cfg, "npm", scope.root)
+    if early:
+        if findings:  # the missing-lockfile findings need no tool; keep them, but the audit itself did not run
+            return RawRun(CheckStatus.FAIL, None, early.message, 0, findings, 0, incomplete=early.status)
+        return early
+    errors: list[str] = []
+    stage = Stage(scope, [])
+    start = time.monotonic()
+    try:
+        for d, lock in audits.items():
+            work = stage.dir / d if d else stage.dir
+            work.mkdir(parents=True, exist_ok=True)
+            for name in ("package.json", lock):  # only these two files: never .npmrc, scripts or node_modules
+                src = (scope.root / d / name) if d else (scope.root / name)
+                if src.is_file() and not src.is_symlink():
+                    shutil.copyfile(src, work / name)
+            argv = [path, "audit", "--json", "--package-lock-only", *(["--omit=dev"] if omit_dev else [])]
+            p = run(argv, work, cfg.scan.timeout_seconds)
+            rel = _join(d, lock)
+            try:
+                data = json.loads(p.stdout) if p.stdout.strip() else None
+            except json.JSONDecodeError:
+                data = None
+            if p.error or not isinstance(data, dict):
+                errors.append(f"{rel}: {p.error or _tool_error(p.stderr or p.stdout, 'npm audit')}")
+                continue
+            if "error" in data:
+                err = data["error"] if isinstance(data["error"], dict) else {"summary": str(data["error"])}
+                text = f"{err.get('code', '')} {err.get('summary', '')}".strip() or "unknown error"
+                detail = str(err.get("detail") or "")
+                hint = "could not reach the registry (offline or blocked?): " if _offline(text + detail) else ""
+                errors.append(f"{rel}: npm audit: {hint}{scrub_secrets(text)[:240]}")
+                continue
+            if "vulnerabilities" not in data:
+                errors.append(f"{rel}: unrecognised npm audit report (auditReportVersion "
+                              f"{data.get('auditReportVersion')})")
+                continue
+            seen = set()
+            for name, vuln in (data.get("vulnerabilities") or {}).items():
+                advisories = [v for v in vuln.get("via") or [] if isinstance(v, dict)]
+                fix = vuln.get("fixAvailable")
+                fix_text = ("fix available" + (f": {fix.get('name')} {fix.get('version')}" if isinstance(fix, dict)
+                                               else "")) if fix else "no fix available"
+                if not advisories:  # affected only through another vulnerable package
+                    via = ", ".join(str(v) for v in vuln.get("via") or [])[:120]
+                    key = (name, "via:" + via)
+                    if key not in seen:
+                        seen.add(key)
+                        findings.append(Finding("npm-audit.node", f"via:{via}"[:100],
+                                                f"{name} is vulnerable through {via}; {fix_text}", path=rel,
+                                                tool_severity=str(vuln.get("severity", "")).lower(),
+                                                confidence="advisory_database"))
+                    continue
+                for adv in advisories:
+                    url = str(adv.get("url") or "")
+                    adv_id = url.rstrip("/").rsplit("/", 1)[-1] if url else str(adv.get("source", "advisory"))
+                    if (name, adv_id) in seen:
+                        continue
+                    seen.add((name, adv_id))
+                    findings.append(Finding(
+                        "npm-audit.node", adv_id[:100],
+                        f"{name} {adv.get('range', '')}: {str(adv.get('title', ''))[:200]}; {fix_text}".strip(),
+                        path=rel, tool_severity=str(adv.get("severity") or vuln.get("severity") or "").lower(),
+                        confidence="advisory_database"))
+    finally:
+        stage.close()
+    problems = errors + [f"not audited: {u}" for u in unaudited]
+    message = f"{len(findings)} finding(s) in {len(audits)} lockfile(s)"
+    if problems:
+        message += "; " + "; ".join(problems)[:600]
+    duration = int((time.monotonic() - start) * 1000)
+    incomplete = CheckStatus.CHECK_ERROR if errors else (CheckStatus.NOT_RUN if unaudited else None)
+    if findings:
+        return RawRun(CheckStatus.FAIL, version, message, duration, findings, len(audits), incomplete=incomplete)
+    if incomplete:
+        return RawRun(incomplete, version, message, duration, [], len(audits))
+    return RawRun(CheckStatus.PASS, version, message, duration, [], len(audits))
+
+
 # --------------------------------------------------------------------------- orchestration
 
 
@@ -385,6 +682,21 @@ def execute_checks(cfg: HarnessConfig, root: Path, scope: Scope, bindings: list[
             floor = SEVERITY_RANK[b.config.get("min_severity", "low")]
             findings = [f for f in base.findings if (not tests or f.tool_rule_id in tests)
                         and SEVERITY_RANK.get(f.tool_severity, 0) >= floor]
+        elif b.validator == "pip-audit.python":
+            run_key = "pip-audit"
+            if run_key not in raw:
+                raw[run_key] = run_pip_audit(cfg, scope)
+            base = raw[run_key]
+            findings = base.findings
+        elif b.validator == "npm-audit.node":
+            omit_dev = bool(b.config.get("omit_dev"))
+            run_key = f"npm-audit:{'prod' if omit_dev else 'all'}"
+            if run_key not in raw:
+                raw[run_key] = run_npm_audit(cfg, scope, omit_dev)
+            base = raw[run_key]
+            floor = NPM_RANK[b.config.get("min_severity", "low")]
+            findings = [f for f in base.findings if f.tool_rule_id == "missing-lockfile"
+                        or NPM_RANK.get(f.tool_severity, NPM_RANK["critical"]) >= floor]
         elif b.validator == "pytest.suite":
             run_key = f"pytest:{b.config['suite_id']}"
             if run_key not in raw:
@@ -396,9 +708,12 @@ def execute_checks(cfg: HarnessConfig, root: Path, scope: Scope, bindings: list[
         status = base.status
         message = base.message
         if status in (CheckStatus.PASS, CheckStatus.FAIL):
-            status = CheckStatus.FAIL if findings else CheckStatus.PASS
+            # part of the scope unchecked: no matching finding is not a PASS
+            status = CheckStatus.FAIL if findings else (base.incomplete or CheckStatus.PASS)
             if b.validator != "pytest.suite":  # report this binding's own count, not the whole tool run's
                 message = f"{len(findings)} matching finding(s) ({len(base.findings)} in the tool run)"
+                if base.incomplete:
+                    message += f"; {base.message}"[:700]
         results[key] = CheckResult(b.validator, status, base.version, message, base.duration_ms, findings,
                                    base.files_scanned)
     return results, raw

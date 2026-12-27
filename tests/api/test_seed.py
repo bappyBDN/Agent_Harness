@@ -18,7 +18,7 @@ def test_owner_can_approve_curated_drafts_but_nobody_can_sign_in_as_the_seed_aut
         assert ensure_seed_author(s) == author == SEED_AUTHOR_EMAIL  # idempotent
         summary = load_seeds(s, [REPO / "seed" / "security", REPO / "seed" / "engineering"], author)
         s.commit()
-    assert summary["rules"] == 68 and summary["agents"] == 5
+    assert summary["rules"] == 69 and summary["agents"] == 5
 
     owner = login("owner")
     rule = ok(owner.get("/rules/SEC-SECRET-001"))
@@ -105,7 +105,7 @@ def test_approve_curated_approves_untouched_seed_content_and_publishes_it(app, l
             assert "owner or security_reviewer" in str(exc)
         result = approve_curated(s, "owner@example.test")
         s.commit()
-    assert result["approved"]["rule"] == 67 and result["approved"]["document"] == 13
+    assert result["approved"]["rule"] == 68 and result["approved"]["document"] == 13
     assert any("SEC-CORS-001" in line for line in result["skipped"])
     assert any("security-web-api" in line for line in result["skipped"])  # it holds the edited rule
     assert ok(owner.get("/rules/SEC-CORS-001"))["latest"]["state"] == "draft"

@@ -2,7 +2,7 @@
   name: Security baseline (always applied)
   layer: baseline
   description: Mandatory rules applied to every project regardless of profile.
-  rules: [SEC-SECRET-001, SEC-INJ-001, SEC-INJ-002, SEC-INJ-003, SEC-DESER-001, SEC-XXE-001, SEC-TLS-001,
+  rules: [SEC-SECRET-001, SEC-INJ-001, SEC-INJ-002, SEC-INJ-003, SEC-PROTO-001, SEC-DESER-001, SEC-XXE-001, SEC-TLS-001,
           SEC-CONFIG-001, SEC-CRYPTO-002, SEC-LOG-001, SEC-DEP-001, SEC-PATH-001]
 - key: security-web-api
   name: Web and API security

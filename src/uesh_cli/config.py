@@ -97,10 +97,24 @@ class ScanConfig(_M):
         return v
 
 
+class AgentReviewConfig(_M):
+    """Defaults for `harness review --run` / `harness check --ai-review`. Command-line flags override them, and
+    every value is clamped to the ceilings in uesh_core.agent_review (this file may come from a pull request).
+    Network access cannot be enabled here: it needs `--network allow` on the command line as well."""
+
+    runner: Literal["claude", "codex"] | None = None
+    max_input_tokens: int = Field(24_000, ge=1)
+    max_output_tokens: int = Field(4_000, ge=1)
+    max_cost_usd: float = Field(0.50, gt=0)
+    timeout_seconds: int = Field(300, ge=1)
+
+
 class AgentConfig(_M):
     adapters: list[Literal["codex", "claude-code", "cursor", "copilot"]] = Field(default_factory=lambda: ["codex"])
+    # May project code be sent to a hosted model? Also required (with --network allow) for an AI review.
     remote_model_allowed: bool = False
     confirm_privileged_actions: bool = True
+    review: AgentReviewConfig = Field(default_factory=AgentReviewConfig)
 
 
 class HarnessConfig(_M):
@@ -109,7 +123,8 @@ class HarnessConfig(_M):
     policy: PolicyConfig
     test_suites: dict[str, TestSuite] = Field(default_factory=dict)
     scan: ScanConfig = Field(default_factory=ScanConfig)
-    tools: dict[Literal["gitleaks", "semgrep", "bandit", "python"], str] = Field(default_factory=dict)
+    tools: dict[Literal["gitleaks", "semgrep", "bandit", "pip-audit", "npm", "python"], str] = \
+        Field(default_factory=dict)
     agent: AgentConfig = Field(default_factory=AgentConfig)
 
 

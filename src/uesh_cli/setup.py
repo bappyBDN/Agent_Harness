@@ -33,6 +33,8 @@ TOOL_HINTS = {
     "semgrep": "pip install semgrep==1.190.0",
     "bandit": "pip install bandit==1.9.4",
     "gitleaks": "download gitleaks 8.30.0 from github.com/gitleaks/gitleaks/releases, check its SHA-256, put it on PATH",
+    "pip-audit": "pip install pip-audit==2.10.1",
+    "npm": "install Node.js 18+ (npm 7+ reads lockfile v2/v3)",
 }
 
 

@@ -22,22 +22,25 @@
   name: Parameterised database queries only
   severity: high
   priority: 95
-  short_directive: Pass user-controlled values to the database only as bound parameters or safe ORM constructs; never build SQL by string concatenation, f-strings or format().
+  short_directive: Pass user-controlled values to the database only as bound parameters or safe ORM constructs; never build SQL by string concatenation, f-strings, format() or template literals, and never pass request objects as MongoDB filters.
   rationale: Concatenated queries let attacker input change query structure (SQL injection).
   applies_when: {field: project.languages, operator: contains_any, value: [python, javascript, typescript]}
   enforcement: {mode: block, mandatory: true, waivable: true}
   checks:
     - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.sql-string-build]}, required: true}
     - {validator: bandit.python, config: {tests: [B608], min_severity: medium}, required: true}
+    - {validator: semgrep.local, config: {ruleset: uesh-js-security, rule_ids: [uesh.js.sql-injection, uesh.js.nosql-injection]}, required: true}
   guides: [KB-INJECTION]
   sources:
     - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-1.2.4, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
     - {framework: OWASP Cheat Sheet Series, reference: Query_Parameterization_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/Query_Parameterization_Cheat_Sheet.html", license: CC-BY-SA-4.0}
-  technologies: [python, sql]
+  technologies: [python, javascript, typescript, sql, mongodb]
   tags: [injection, database]
   examples:
     - {kind: bad, language: python, code: "cur.execute(f\"SELECT * FROM orders WHERE id = {order_id}\")"}
     - {kind: good, language: python, code: "cur.execute(\"SELECT * FROM orders WHERE id = %s\", (order_id,))"}
+    - {kind: bad, language: javascript, code: "db.query(`SELECT * FROM orders WHERE id = ${req.params.id}`)"}
+    - {kind: good, language: javascript, code: "db.query(\"SELECT * FROM orders WHERE id = $1\", [req.params.id])"}
 
 - public_id: SEC-INJ-002
   category: security.injection
@@ -50,15 +53,18 @@
   checks:
     - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.subprocess-shell-true, uesh.python.os-system]}, required: true}
     - {validator: bandit.python, config: {tests: [B602, B605], min_severity: medium}, required: true}
+    - {validator: semgrep.local, config: {ruleset: uesh-js-security, rule_ids: [uesh.js.command-injection]}, required: true}
   guides: [KB-INJECTION]
   sources:
     - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-1.2.5, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
     - {framework: OWASP Cheat Sheet Series, reference: OS_Command_Injection_Defense_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html", license: CC-BY-SA-4.0}
-  technologies: [python]
+  technologies: [python, javascript, typescript]
   tags: [injection, command]
   examples:
     - {kind: bad, language: python, code: "subprocess.run(f\"convert {filename} out.png\", shell=True)"}
     - {kind: good, language: python, code: "subprocess.run([\"convert\", filename, \"out.png\"], check=True)"}
+    - {kind: bad, language: javascript, code: "child_process.exec(`convert ${file} out.png`)"}
+    - {kind: good, language: javascript, code: "child_process.execFile(\"convert\", [file, \"out.png\"])"}
 
 - public_id: SEC-INJ-003
   category: security.injection
@@ -70,11 +76,31 @@
   enforcement: {mode: block, mandatory: true, waivable: true}
   checks:
     - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.eval-exec]}, required: true}
-    - {validator: semgrep.local, config: {ruleset: uesh-js-security, rule_ids: [uesh.js.eval]}, required: true}
+    - {validator: semgrep.local, config: {ruleset: uesh-js-security, rule_ids: [uesh.js.eval, uesh.js.string-timer, uesh.js.vm-code]}, required: true}
   guides: [KB-INJECTION]
   sources:
     - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-1.3.2, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
   tags: [injection, rce]
+
+- public_id: SEC-PROTO-001
+  category: security.injection
+  name: No prototype pollution through untrusted keys
+  severity: high
+  priority: 80
+  short_directive: Never assign through keys taken from untrusted objects (for-in, Object.keys, deep merge/set helpers) without rejecting __proto__, constructor and prototype; use a Map or Object.create(null) for dynamic keys.
+  rationale: Writing to __proto__ or constructor.prototype changes every object in the process, which leads to authorisation bypass, denial of service or code execution.
+  applies_when: {field: project.languages, operator: contains_any, value: [javascript, typescript]}
+  enforcement: {mode: block, mandatory: true, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-js-security, rule_ids: [uesh.js.prototype-pollution, uesh.js.prototype-pollution-merge]}, required: true}
+  guides: [KB-INJECTION]
+  sources:
+    - {framework: OWASP Cheat Sheet Series, reference: Prototype_Pollution_Prevention_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/Prototype_Pollution_Prevention_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+  technologies: [javascript, typescript, nodejs]
+  tags: [injection, prototype-pollution]
+  examples:
+    - {kind: bad, language: javascript, code: "for (const k in src) { target[k] = src[k]; }"}
+    - {kind: good, language: javascript, code: "for (const k of Object.keys(src)) { if (k === \"__proto__\" || k === \"constructor\" || k === \"prototype\") continue; target[k] = src[k]; }"}
 
 - public_id: SEC-DESER-001
   category: security.injection
@@ -118,6 +144,7 @@
   checks:
     - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.requests-verify-false]}, required: true}
     - {validator: bandit.python, config: {tests: [B501], min_severity: medium}, required: true}
+    - {validator: semgrep.local, config: {ruleset: uesh-js-security, rule_ids: [uesh.js.tls-verify-disabled]}, required: true}
   guides: [KB-SECURE-CONFIG]
   sources:
     - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-12.3.1, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
@@ -148,6 +175,7 @@
   enforcement: {mode: block, mandatory: true, waivable: true}
   checks:
     - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.weak-hash]}, required: true}
+    - {validator: semgrep.local, config: {ruleset: uesh-js-security, rule_ids: [uesh.js.weak-hash]}, required: true}
   guides: [KB-CRYPTO]
   sources:
     - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-11.4.2, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
@@ -193,7 +221,7 @@
   applies_when: {field: project.languages, operator: contains_any, value: [javascript, typescript]}
   enforcement: {mode: block, mandatory: true, waivable: true}
   checks:
-    - {validator: semgrep.local, config: {ruleset: uesh-js-security, rule_ids: [uesh.js.raw-html-sink, uesh.js.react-dangerous-html]}, required: true}
+    - {validator: semgrep.local, config: {ruleset: uesh-js-security, rule_ids: [uesh.js.raw-html-sink, uesh.js.react-dangerous-html, uesh.js.jquery-html, uesh.js.angular-bypass-sanitizer]}, required: true}
   guides: [KB-XSS]
   sources:
     - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-1.2.1, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
@@ -276,7 +304,11 @@
   severity: medium
   priority: 60
   short_directive: Commit dependency lockfiles, install only from the expected registry, and review new dependencies for maintenance, licence and provenance before adding them.
+  rationale: Known-vulnerable or unpinned dependencies are a common entry point; an audit against the advisory databases catches published vulnerabilities, a lockfile makes builds reproducible.
   enforcement: {mode: review}
+  checks:
+    - {validator: pip-audit.python, config: {}, required: true}
+    - {validator: npm-audit.node, config: {min_severity: low, omit_dev: false}, required: true}
   guides: [KB-SECRETS]
   sources:
     - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-15.2.4, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}

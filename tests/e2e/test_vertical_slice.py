@@ -71,9 +71,37 @@ def _git(cwd, *args):
                    cwd=cwd, check=True, capture_output=True)
 
 
-def _harness(cwd, *args):
+def _harness(cwd, *args, env_extra=None):
     return subprocess.run([*HARNESS, *args], cwd=cwd, capture_output=True, text=True, timeout=900,
-                          env={**__import__("os").environ, "PYTHONIOENCODING": "utf-8"})
+                          env={**__import__("os").environ, "PYTHONIOENCODING": "utf-8", **(env_extra or {})})
+
+
+FAKE_CLAUDE = r'''
+import json, sys
+if "--version" in sys.argv:
+    print("9.9.9 (fake claude)"); sys.exit(0)
+open(sys.argv[1], "w").write(json.dumps(sys.argv[2:]))
+sys.stdin.read()
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "total_cost_usd": 0.002,
+                  "usage": {"input_tokens": 900, "output_tokens": 40},
+                  "result": json.dumps({"verdict": "concerns", "findings": [
+                      {"rule_id": "SEC-INJ-001", "path": "app/reports.py", "line": 2,
+                       "message": "double-check the customer filter", "confidence": "suspicion"}]})}))
+'''
+
+
+def _fake_claude(tmp_path):
+    """A stand-in `claude` CLI that always raises an advisory concern and records the arguments it got."""
+    script, argv_log = tmp_path / "fake_claude.py", tmp_path / "fake_claude_argv.json"
+    script.write_text(FAKE_CLAUDE)
+    if sys.platform == "win32":
+        wrapper = tmp_path / "claude.cmd"
+        wrapper.write_text(f'@"{sys.executable}" "{script}" "{argv_log}" %*\r\n')
+    else:
+        wrapper = tmp_path / "claude"
+        wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "{argv_log}" "$@"\n')
+        wrapper.chmod(0o755)
+    return wrapper, argv_log
 
 
 def _approve_everything(reviewer):
@@ -89,7 +117,7 @@ def _approve_everything(reviewer):
                              json={"decision": "approved", "content_hash": v["content_hash"], "note": "seed review"}))
 
 
-SEED_COUNTS = {"rules": 68, "packs": 9, "agents": 5, "guides": 13}
+SEED_COUNTS = {"rules": 69, "packs": 9, "agents": 5, "guides": 13}
 
 
 def approve_packs_and_agents(author, reviewer):
@@ -274,6 +302,36 @@ def test_admin_to_local_check_vertical_slice(login, settings, tmp_path):
     assert "GATE: PASS" in r.stdout, [ln for ln in r.stdout.splitlines() if "WARN" in ln or "GATE" in ln]
     md = _harness(proj, "report").stdout
     assert "UESH security report - PASS" in md and "not proof that the software is secure" in md
+    assert "AI review (advisory - not part of the gate)" in md and "**NOT_RUN**" in md
+
+    # ---- 5b. an advisory AI review never changes the gate, and refusals send nothing
+    cfg.setdefault("agent", {})["remote_model_allowed"] = True
+    (proj / "harness.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
+    _git(proj, "add", "harness.yaml")
+    _git(proj, "commit", "-q", "-m", "allow advisory review")
+    wrapper, argv_log = _fake_claude(tmp_path)
+    agent_env = {"UESH_AGENT_CLAUDE_BIN": str(wrapper)}
+    r = _harness(proj, "check", "--ai-review", "claude", "--network", "allow", "--format", "json",
+                 env_extra=agent_env)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr
+    report = json.loads(r.stdout)
+    assert report["gate"] == "PASS"  # a concern from the agent is advisory: gate and exit code unchanged
+    ai = report["ai_review"]
+    assert ai["status"] == "ADVISORY_WARN" and ai["authoritative"] is False, ai
+    assert ai["findings"][0]["rule_id"] == "SEC-INJ-001" and ai["findings"][0]["advisory"] is True
+    assert ai["tokens"] == {"input": 900, "output": 40, "source": "provider_reported"}
+    sent = json.loads(argv_log.read_text())
+    assert sent[sent.index("--tools") + 1] == "" and "--safe-mode" in sent and "--max-budget-usd" in sent
+    import sqlite3
+
+    row = sqlite3.connect(proj / ".harness" / "session.db").execute(
+        "SELECT status, authoritative, run_id FROM agent_runs ORDER BY id DESC LIMIT 1").fetchone()
+    assert row == ("ADVISORY_WARN", 0, report["run_id"])
+    argv_log.unlink()
+    r = _harness(proj, "check", "--ai-review", "claude", "--max-input-tokens", "10", "--format", "json",
+                 "--network", "allow", env_extra=agent_env)
+    assert r.returncode == 0 and json.loads(r.stdout)["ai_review"]["status"] == "NOT_RUN"
+    assert not argv_log.exists()  # over the input budget: the agent was never started
 
     # ---- 6. a missing required suite is INCOMPLETE, never PASS
     cfg["test_suites"].pop("authorization")

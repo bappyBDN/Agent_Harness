@@ -107,8 +107,13 @@ The end-to-end test and `harness check` use pinned tools:
 | gitleaks | 8.30.0 | `.tools/bin/` (release archive verified by SHA-256) |
 | semgrep | 1.190.0 | `.tools/venv` |
 | bandit | 1.9.4 | `.tools/venv` |
+| pip-audit | 2.10.1 | `.tools/venv` (SEC-DEP-001, Python manifests) |
+| npm | 7+ (from Node.js 18+) | `PATH` (SEC-DEP-001, `package-lock.json`) |
 
-`harness` looks for each scanner in this order: `tools:` in the project's `harness.yaml`, the folder named by `UESH_TOOLS_DIR` (absolute path; `bin/`, `venv/Scripts/` or `venv/bin/`), this repository's own `.tools/`, then `PATH`. A scanner is never taken from the project being checked. `harness doctor` shows which one is used.
+`harness` looks for each scanner in this order: `tools:` in the project's `harness.yaml` (absolute paths outside the project only), the folder named by `UESH_TOOLS_DIR` (absolute path; `bin/`, `venv/Scripts/` or `venv/bin/`), this repository's own `.tools/`, then `PATH`. A scanner is never taken from the project being checked, and in CI (`UESH_TRUSTED_KEYS` set) the `harness.yaml` scanner paths are ignored because that file comes from the pull request. `harness doctor` shows which one is used.
+
+Dependency audits need network access to the advisory services; offline they report CHECK_ERROR, never PASS. See
+[user-guide.md](user-guide.md#2-dependency-audits-sec-dep-001) for proxies and air-gapped networks.
 
 Language-bound rules (for example SEC-INJ-001) use the declared `languages` plus those found in the repository, so a project set up before it had code still gets them once code is added.
 

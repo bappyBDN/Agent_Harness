@@ -1,5 +1,93 @@
-el.innerHTML = userInput;
+const cp = require("child_process");
+const { execSync, spawn } = require("child_process");
+const vm = require("vm");
+const crypto = require("crypto");
+const _ = require("lodash");
+
+// ---- dynamic code (SEC-INJ-003)
+eval(code); // expect: uesh.js.eval
+eval("1 + 1");
+const f = new Function("a", body); // expect: uesh.js.eval
+const g = new Function("return 1");
+setTimeout("refresh(" + id + ")", 100); // expect: uesh.js.string-timer
+setInterval(`tick(${n})`, 1000); // expect: uesh.js.string-timer
+setTimeout(() => refresh(id), 100);
+vm.runInNewContext(userCode, sandbox); // expect: uesh.js.vm-code
+vm.runInNewContext("1 + 1", {});
+const script = new vm.Script(src); // expect: uesh.js.vm-code
+
+// ---- XSS (SEC-XSS-001)
+el.innerHTML = userInput; // expect: uesh.js.raw-html-sink
 el.innerHTML = "<b>static</b>";
-const sessionToken = Math.random().toString(36);
-eval(code);
-function C({html}) { return <div dangerouslySetInnerHTML={{__html: html}} />; }
+el.innerHTML += row; // expect: uesh.js.raw-html-sink
+frame.srcdoc = html; // expect: uesh.js.raw-html-sink
+document.write(location.hash); // expect: uesh.js.raw-html-sink
+document.write("<p>static</p>");
+el.insertAdjacentHTML("beforeend", item); // expect: uesh.js.raw-html-sink
+const frag = range.createContextualFragment(markup); // expect: uesh.js.raw-html-sink
+el.textContent = userInput;
+function C({ html }) { return <div dangerouslySetInnerHTML={{ __html: html }} />; } // expect: uesh.js.react-dangerous-html
+function D({ html }) { return <div dangerouslySetInnerHTML={{ __html: html }}>x</div>; } // expect: uesh.js.react-dangerous-html
+$("#out").html(comment); // expect: uesh.js.jquery-html
+$("#out").html("<i>static</i>");
+$("#out").text(comment);
+const markupLen = $("#out").html();
+
+// ---- SQL / NoSQL injection (SEC-INJ-001)
+db.query(`SELECT * FROM users WHERE id = ${req.params.id}`); // expect: uesh.js.sql-injection
+pool.query("SELECT * FROM users WHERE name = '" + name + "'"); // expect: uesh.js.sql-injection
+const sql = "DELETE FROM orders WHERE id = " + orderId;
+db.run(sql); // expect: uesh.js.sql-injection
+db.query("SELECT * FROM users WHERE id = $1", [req.params.id]);
+db.query(`SELECT * FROM users`);
+knex("users").whereRaw(`name = '${name}' AND deleted = false`); // expect: uesh.js.sql-injection
+const m = /(\d+)/.exec("order " + text);
+users.find({ $where: "this.name == '" + name + "'" }); // expect: uesh.js.nosql-injection
+users.findOne(req.body); // expect: uesh.js.nosql-injection
+users.findOne({ email: req.body.email }); // expect: uesh.js.nosql-injection
+users.findOne({ email: String(req.body.email) });
+
+// ---- command injection (SEC-INJ-002)
+cp.exec("convert " + file + " out.png"); // expect: uesh.js.command-injection
+execSync(`git log ${branch}`); // expect: uesh.js.command-injection
+spawn("convert", [file], { shell: true }); // expect: uesh.js.command-injection
+cp.exec("ls -la");
+cp.execFile("convert", [file, "out.png"]);
+spawn("convert", [file]);
+
+// ---- prototype pollution (SEC-PROTO-001)
+function merge(target, source) {
+  for (const key in source) {
+    if (typeof source[key] === "object") {
+      target[key] = merge(target[key] || {}, source[key]); // expect: uesh.js.prototype-pollution
+    } else {
+      target[key] = source[key]; // expect: uesh.js.prototype-pollution
+    }
+  }
+  return target;
+}
+function setPath(obj, parts, value) {
+  for (const k of Object.keys(parts)) {
+    obj[parts[k]][k] = value; // expect: uesh.js.prototype-pollution
+  }
+}
+function safeMerge(target, source) {
+  for (const key in source) {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+    target[key] = source[key];
+  }
+  return target;
+}
+_.merge(config, req.body); // expect: uesh.js.prototype-pollution-merge
+_.set(settings, req.query.path, req.query.value); // expect: uesh.js.prototype-pollution-merge
+$.extend(true, defaults, options); // expect: uesh.js.prototype-pollution-merge
+_.merge(config, defaults);
+
+// ---- TLS and crypto
+const agent = new https.Agent({ rejectUnauthorized: false }); // expect: uesh.js.tls-verify-disabled
+process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"; // expect: uesh.js.tls-verify-disabled
+const ok = new https.Agent({ rejectUnauthorized: true });
+const digest = crypto.createHash("md5").update(password).digest("hex"); // expect: uesh.js.weak-hash
+const strong = crypto.createHash("sha256").update(data).digest("hex");
+const sessionToken = Math.random().toString(36); // expect: uesh.js.math-random-token
+const id2 = crypto.randomUUID();

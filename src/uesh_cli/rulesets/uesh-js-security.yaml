@@ -1,5 +1,8 @@
-# UESH bundled Semgrep rules for JavaScript/TypeScript (original, Apache-2.0).
+# UESH bundled Semgrep rules for JavaScript/TypeScript (original, Apache-2.0). Reviewed with the harness; run
+# offline. These detect common unsafe *patterns*; a clean result is not proof of safety. Each rule's message names
+# the UESH rule it is bound to.
 rules:
+  # ------------------------------------------------------------------ dynamic code execution (SEC-INJ-003)
   - id: uesh.js.eval
     languages: [javascript, typescript]
     severity: ERROR
@@ -8,7 +11,40 @@ rules:
       - pattern-either:
           - pattern: eval($X)
           - pattern: new Function(...)
+          - pattern: Function(...)
       - pattern-not: eval("...")
+      - pattern-not: new Function("...")
+      - pattern-not: Function("...")
+  - id: uesh.js.string-timer
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: setTimeout/setInterval with a built string evaluates it as code. Pass a function instead (SEC-INJ-003).
+    patterns:
+      - pattern-either:
+          - pattern: $T("..." + $X, ...)
+          - pattern: $T($X + "...", ...)
+          - pattern: $T(`...${$X}...`, ...)
+      - metavariable-regex:
+          metavariable: $T
+          regex: ^(setTimeout|setInterval|window\.setTimeout|window\.setInterval)$
+  - id: uesh.js.vm-code
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Node's vm module is not a security boundary; running non-constant code with it is code execution (SEC-INJ-003).
+    patterns:
+      - pattern-either:
+          - pattern: $VM.runInNewContext($CODE, ...)
+          - pattern: $VM.runInThisContext($CODE, ...)
+          - pattern: $VM.runInContext($CODE, ...)
+          - pattern: $VM.compileFunction($CODE, ...)
+          - pattern: new $VM.Script($CODE, ...)
+      - pattern-not: $VM.$F("...", ...)
+      - pattern-not: new $VM.Script("...", ...)
+      - metavariable-regex:
+          metavariable: $VM
+          regex: ^(vm|nodeVm|require\(['"]vm['"]\))$
+
+  # ------------------------------------------------------------------ XSS sinks (SEC-XSS-001)
   - id: uesh.js.raw-html-sink
     languages: [javascript, typescript]
     severity: ERROR
@@ -17,15 +53,265 @@ rules:
       - pattern-either:
           - pattern: $E.innerHTML = $X
           - pattern: $E.outerHTML = $X
+          - pattern: $E.innerHTML += $X
+          - pattern: $E.srcdoc = $X
           - pattern: document.write(...)
+          - pattern: document.writeln(...)
           - pattern: $E.insertAdjacentHTML($P, $X)
+          - pattern: $R.createContextualFragment($X)
       - pattern-not: $E.innerHTML = "..."
       - pattern-not: $E.outerHTML = "..."
+      - pattern-not: $E.innerHTML = ``
+      - pattern-not: $E.insertAdjacentHTML($P, "...")
+      - pattern-not: document.write("...")
   - id: uesh.js.react-dangerous-html
     languages: [javascript, typescript]
     severity: ERROR
     message: dangerouslySetInnerHTML bypasses React escaping (SEC-XSS-001).
-    pattern: <$EL dangerouslySetInnerHTML={$X} />
+    patterns:
+      - pattern-either:
+          - pattern: <$EL dangerouslySetInnerHTML={$X} />
+          - pattern: <$EL dangerouslySetInnerHTML={$X}>...</$EL>
+          - pattern: "{dangerouslySetInnerHTML: $X}"
+          - pattern: 'React.createElement($EL, {..., dangerouslySetInnerHTML: $X, ...}, ...)'
+  - id: uesh.js.jquery-html
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: jQuery .html()/.append()/.prepend() with a non-constant value parses it as HTML (SEC-XSS-001).
+    patterns:
+      - pattern-either:
+          - pattern: $($SEL).$M($X)
+          - pattern: jQuery($SEL).$M($X)
+      - metavariable-regex:
+          metavariable: $M
+          regex: ^(html|append|prepend|before|after|replaceWith|wrap)$
+      - pattern-not: $($SEL).$M("...")
+      - pattern-not: jQuery($SEL).$M("...")
+      - pattern-not: $($SEL).$M()
+  - id: uesh.js.angular-bypass-sanitizer
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: bypassSecurityTrust* disables Angular's sanitiser for this value (SEC-XSS-001).
+    patterns:
+      - pattern: $S.$BYPASS($X)
+      - metavariable-regex:
+          metavariable: $BYPASS
+          regex: ^bypassSecurityTrust(Html|Script|Style|Url|ResourceUrl)$
+      - pattern-not: $S.$BYPASS("...")
+
+  # ------------------------------------------------------------------ SQL / NoSQL injection (SEC-INJ-001)
+  - id: uesh.js.sql-injection
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: SQL text is built from a template or concatenation. Pass values as bound parameters (SEC-INJ-001).
+    pattern-either:
+      # raw-SQL APIs: any built string is SQL
+      - patterns:
+          - pattern: $DB.$M($ARG, ...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(raw|unsafe|whereRaw|havingRaw|orderByRaw|joinRaw|groupByRaw|\$queryRawUnsafe|\$executeRawUnsafe)$
+          - metavariable-pattern:
+              metavariable: $ARG
+              pattern-either:
+                - pattern: "`...${$X}...`"
+                - pattern: '"..." + $X'
+                - pattern: '$X + "..."'
+      # generic query APIs: only when the built string is SQL
+      - patterns:
+          - pattern: $DB.$M($ARG, ...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(query|execute|exec|run|all|get|prepare|each)$
+          - metavariable-pattern:
+              metavariable: $ARG
+              pattern-either:
+                - pattern: "`...${$X}...`"
+                - pattern: '"..." + $X'
+                - pattern: '$X + "..."'
+          - metavariable-regex:
+              metavariable: $ARG
+              regex: '(?is).*\b(select|insert|update|delete|replace|merge|drop|alter|create|truncate)\b.*'
+      - patterns:
+          - pattern-inside: |
+              $SQL = $Q;
+              ...
+          - pattern: $DB.$M($SQL, ...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(query|execute|exec|run|all|get|prepare|each|raw|unsafe|\$queryRawUnsafe|\$executeRawUnsafe)$
+          - metavariable-pattern:
+              metavariable: $Q
+              pattern-either:
+                - pattern: "`...${$X}...`"
+                - pattern: '"..." + $X'
+                - pattern: '$X + "..."'
+          - metavariable-regex:
+              metavariable: $Q
+              regex: '(?is).*\b(select|insert|update|delete|replace|merge|drop|alter|create|truncate)\b.*'
+  - id: uesh.js.nosql-injection
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: 'A request value is used directly as a MongoDB filter or $where code; an object like {"$ne": null} changes the query. Cast to the expected type or validate (SEC-INJ-001).'
+    patterns:
+      - pattern-either:
+          - pattern: '$C.$M({..., $where: $X, ...}, ...)'
+          - pattern: '$C.$M({..., "$where": $X, ...}, ...)'
+          - pattern: $C.$M($REQ.body, ...)
+          - pattern: $C.$M($REQ.query, ...)
+          - pattern: $C.$M($REQ.params, ...)
+          - pattern: '$C.$M({..., $K: $REQ.body.$P, ...}, ...)'
+          - pattern: '$C.$M({..., $K: $REQ.query.$P, ...}, ...)'
+      - metavariable-regex:
+          metavariable: $M
+          regex: ^(find|findOne|findOneAndUpdate|findOneAndDelete|findOneAndReplace|updateOne|updateMany|deleteOne|deleteMany|countDocuments|replaceOne|aggregate|distinct|exists|where)$
+      - pattern-not: '$C.$M({..., $where: "...", ...}, ...)'
+      - pattern-not: '$C.$M({..., "$where": "...", ...}, ...)'
+
+  # ------------------------------------------------------------------ command injection (SEC-INJ-002)
+  - id: uesh.js.command-injection
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: A shell command is built from a non-constant value. Use execFile/spawn with an argument array and no shell (SEC-INJ-002).
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      $CPMOD = require("child_process");
+                      ...
+                  - pattern-inside: |
+                      import $CPMOD from "child_process";
+                      ...
+                  - pattern-inside: |
+                      import * as $CPMOD from "child_process";
+                      ...
+                  - pattern-inside: |
+                      $CPMOD = require("node:child_process");
+                      ...
+                  - pattern-inside: |
+                      import $CPMOD from "node:child_process";
+                      ...
+                  - pattern-inside: |
+                      import * as $CPMOD from "node:child_process";
+                      ...
+              - pattern-either:
+                  - pattern: $CPMOD.exec($CMD, ...)
+                  - pattern: $CPMOD.execSync($CMD, ...)
+                  - pattern: '$CPMOD.spawn($C, $A, {..., shell: true, ...})'
+                  - pattern: '$CPMOD.spawnSync($C, $A, {..., shell: true, ...})'
+                  - pattern: '$CPMOD.execFile($C, $A, {..., shell: true, ...}, ...)'
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      const {...} = require("child_process");
+                      ...
+                  - pattern-inside: |
+                      import {...} from "child_process";
+                      ...
+                  - pattern-inside: |
+                      const {...} = require("node:child_process");
+                      ...
+                  - pattern-inside: |
+                      import {...} from "node:child_process";
+                      ...
+              - pattern-either:
+                  - pattern: exec($CMD, ...)
+                  - pattern: execSync($CMD, ...)
+                  - patterns:
+                      - pattern: '$SPAWN($C, $A, {..., shell: true, ...})'
+                      - metavariable-regex:
+                          metavariable: $SPAWN
+                          regex: ^(spawn|spawnSync|execFile)$
+      - pattern-not: exec("...", ...)
+      - pattern-not: execSync("...", ...)
+      - pattern-not: $O.exec("...", ...)
+      - pattern-not: $O.execSync("...", ...)
+  # ------------------------------------------------------------------ prototype pollution (SEC-PROTO-001)
+  - id: uesh.js.prototype-pollution
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Assignment through attacker-controllable keys (for-in / Object.keys over input) can write __proto__ or constructor.prototype. Reject those keys, or use Object.create(null) / a Map (SEC-PROTO-001).
+    patterns:
+      - pattern-either:
+          - pattern-inside: for ($K in $SRC) { ... }
+          - pattern-inside: for (var $K in $SRC) { ... }
+          - pattern-inside: for (let $K in $SRC) { ... }
+          - pattern-inside: for (const $K in $SRC) { ... }
+          - pattern-inside: for (const $K of Object.keys($SRC)) { ... }
+          - pattern-inside: for (let $K of Object.keys($SRC)) { ... }
+          - pattern-inside: for (const [$K, $V0] of Object.entries($SRC)) { ... }
+          - pattern-inside: Object.keys($SRC).forEach(($K) => { ... })
+          - pattern-inside: Object.keys($SRC).forEach(function ($K) { ... })
+      - pattern-either:
+          - pattern: $TGT[<... $K ...>][$B] = $VAL
+          - pattern: $TGT[$A][<... $K ...>] = $VAL
+          - pattern: $TGT[$K] = <... $SRC[$K] ...>
+          - pattern: $TGT[$K] = $V0
+      - pattern-not-inside: |
+          if (<... $K === "__proto__" ...>) $STMT;
+          ...
+      - pattern-not-inside: |
+          if (<... "__proto__" === $K ...>) $STMT;
+          ...
+      - pattern-not-inside: |
+          if (<... $DENY.includes($K) ...>) $STMT;
+          ...
+      - pattern-not-inside: |
+          if (<... $DENY.has($K) ...>) $STMT;
+          ...
+      - pattern-not-inside: |
+          if (<... $K === "__proto__" ...>) { ... }
+          ...
+      - pattern-not-inside: |
+          if (<... $DENY.includes($K) ...>) { ... }
+          ...
+      - pattern-not-inside: |
+          if (<... $DENY.has($K) ...>) { ... }
+          ...
+  - id: uesh.js.prototype-pollution-merge
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Deep merge/set helpers called with request data can write __proto__ (SEC-PROTO-001). Validate the shape first or merge into Object.create(null).
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: $LIB.$F(..., $REQ.body, ...)
+              - pattern: $LIB.$F(..., $REQ.query, ...)
+              - pattern: $LIB.$F(..., $REQ.params, ...)
+              - pattern: $LIB.$F(..., $REQ.body.$P, ...)
+              - pattern: $LIB.$F(..., $REQ.query.$P, ...)
+              - pattern: $LIB.$F(..., JSON.parse(...), ...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(merge|mergeWith|defaultsDeep|set|setWith|zipObjectDeep|extend|deepmerge|deepMerge|assignIn)$
+          - metavariable-regex:
+              metavariable: $LIB
+              regex: ^(_|lodash|\$|jQuery|deepmerge|merge|dot|objectPath|hoek|Hoek)$
+      - pattern: $.extend(true, ...)
+      - pattern: jQuery.extend(true, ...)
+  # ------------------------------------------------------------------ transport and crypto
+  - id: uesh.js.tls-verify-disabled
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: TLS certificate verification is disabled (SEC-TLS-001).
+    pattern-either:
+      - pattern: "{..., rejectUnauthorized: false, ...}"
+      - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
+      - pattern: process.env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0"
+      - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = 0
+  - id: uesh.js.weak-hash
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: MD5/SHA-1 are not suitable for passwords or integrity against an attacker. Use argon2, bcrypt or scrypt for passwords and SHA-256+ elsewhere (SEC-CRYPTO-001).
+    patterns:
+      - pattern-either:
+          - pattern: $C.createHash("$ALG")
+          - pattern: createHash("$ALG")
+          - pattern: $C.createHmac("$ALG", ...)
+      - metavariable-regex:
+          metavariable: $ALG
+          regex: (?i)^(md4|md5|sha1|sha-1|ripemd160)$
   - id: uesh.js.math-random-token
     languages: [javascript, typescript]
     severity: WARNING

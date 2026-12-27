@@ -1,0 +1,47 @@
+import { exec } from "node:child_process";
+import * as vm from "vm";
+import { DomSanitizer, SafeHtml } from "@angular/platform-browser";
+import { Request } from "express";
+
+export function run(req: Request): void {
+  const branch: string = String(req.query.branch);
+  exec(`git checkout ${branch}`); // expect: uesh.js.command-injection
+  exec("git status");
+}
+
+export class View {
+  constructor(private sanitizer: DomSanitizer) {}
+  render(html: string): SafeHtml {
+    return this.sanitizer.bypassSecurityTrustHtml(html); // expect: uesh.js.angular-bypass-sanitizer
+  }
+  fixed(): SafeHtml {
+    return this.sanitizer.bypassSecurityTrustHtml("<b>ok</b>");
+  }
+}
+
+export async function lookup(prisma: any, id: string): Promise<unknown> {
+  const rows = await prisma.$queryRawUnsafe(`SELECT * FROM "User" WHERE id = '${id}'`); // expect: uesh.js.sql-injection
+  const safe = await prisma.$queryRaw`SELECT * FROM "User" WHERE id = ${id}`;
+  return [rows, safe];
+}
+
+export function evaluate(expr: string): unknown {
+  return vm.runInThisContext(expr); // expect: uesh.js.vm-code
+}
+
+export function copyInto<T extends Record<string, unknown>>(target: T, input: Record<string, unknown>): T {
+  Object.keys(input).forEach((k) => {
+    (target as any)[k] = input[k]; // expect: uesh.js.prototype-pollution
+  });
+  return target;
+}
+
+export function copyIntoSafely(target: Record<string, unknown>, input: Record<string, unknown>): void {
+  const deny = new Set(["__proto__", "constructor", "prototype"]);
+  for (const k of Object.keys(input)) {
+    if (deny.has(k)) continue;
+    target[k] = input[k];
+  }
+}
+
+const timer: ReturnType<typeof setTimeout> = setTimeout(() => undefined, 10);

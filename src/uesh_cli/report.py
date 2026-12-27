@@ -63,5 +63,25 @@ def to_markdown(r: dict[str, Any]) -> str:
             lines.append(f"- {x['rule_id']}@{x['version']}: {x['decision']} - {x['reason']}")
         for w in r["warnings"]:
             lines.append(f"- {w}")
-    lines += ["", "## AI review", "", r["ai_review"]["note"], "", "## Limitations", "", LIMITATIONS, ""]
+    lines += ["", "## AI review (advisory - not part of the gate)", "", *_ai_review(r.get("ai_review") or {}),
+              "", "## Limitations", "", LIMITATIONS, ""]
     return "\n".join(lines)
+
+
+def _ai_review(a: dict[str, Any]) -> list[str]:
+    out = [f"**{a.get('status', 'NOT_RUN')}** - {cell(a.get('message', ''))}", "", cell(a.get("note", ""))]
+    if a.get("status") in (None, "NOT_RUN") and not a.get("runner"):
+        return out
+    tokens, cost = a.get("tokens") or {}, a.get("cost_usd") or {}
+    out += ["", f"- Runner: `{cell(a.get('runner'))}` {cell(a.get('runner_version') or '')}"
+                + ("" if a.get("runner_verified") else " (command line not verified against a real install)"),
+            f"- Network: {cell(a.get('network_isolation'))}",
+            f"- Tokens: {tokens.get('input')} in / {tokens.get('output')} out ({cell(tokens.get('source'))})",
+            f"- Cost: {cost.get('value') if cost.get('value') is not None else 'unavailable'} "
+            f"({cell(cost.get('source'))})"]
+    if a.get("findings"):
+        out += ["", "| Rule | Location | Confidence | Concern (advisory) |", "|---|---|---|---|"]
+        for f in a["findings"]:
+            loc = f"{f.get('path')}:{f.get('line')}" if f.get("line") else (f.get("path") or "-")
+            out.append(f"| {cell(f['rule_id'])} | `{cell(loc)}` | {cell(f['confidence'])} | {cell(f['message'])} |")
+    return out

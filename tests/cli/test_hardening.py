@@ -83,3 +83,39 @@ def test_scanners_are_found_in_the_tools_folder_but_never_in_the_project(tmp_pat
     monkeypatch.setenv(runners.TOOLS_DIR_ENV, "tools")  # relative: would resolve inside the project; ignored
     monkeypatch.chdir(tmp_path)
     assert runners.resolve_tool(cfg, "gitleaks") is None
+
+
+def test_a_project_cannot_supply_its_own_scanner_through_harness_yaml(tmp_path, monkeypatch):
+    """A pull request could add `tools: {gitleaks: ./fake}` that always reports clean."""
+    from uesh_cli import runners
+
+    project = tmp_path / "project"
+    project.mkdir()
+    fake = project / "bin" / "gitleaks"
+    fake.parent.mkdir()
+    fake.write_text("")
+    outside = tmp_path / "runner-tools" / "gitleaks"
+    outside.parent.mkdir()
+    outside.write_text("")
+    venv_python = project / ".venv" / "python"
+    venv_python.parent.mkdir()
+    venv_python.write_text("")
+
+    def cfg_with(tools: str):
+        (project / "harness.yaml").write_text(CONFIG + f"tools: {{{tools}}}\n")
+        return load_config(project)
+
+    path, note = runners.locate_tool(cfg_with("gitleaks: bin/gitleaks"), "gitleaks", project)
+    assert path is None and "absolute path" in note
+    path, note = runners.locate_tool(cfg_with(f"gitleaks: '{fake.as_posix()}'"), "gitleaks", project)
+    assert path is None and "inside the project" in note
+    assert runners.locate_tool(cfg_with(f"gitleaks: '{outside.as_posix()}'"), "gitleaks", project)[0] == str(outside)
+    # the project's own virtualenv may run its own tests: that executes project code by definition
+    assert runners.locate_tool(cfg_with(f"python: '{venv_python.as_posix()}'"), "python", project)[0] == \
+        str(venv_python)
+    # CI trust mode: harness.yaml belongs to the pull request, so its scanner paths are ignored entirely
+    monkeypatch.setenv(TRUSTED_KEYS_ENV, "ci-key")
+    monkeypatch.setattr(runners, "BUNDLED_TOOLS_DIR", tmp_path / "none")
+    monkeypatch.delenv(runners.TOOLS_DIR_ENV, raising=False)
+    monkeypatch.setattr(runners.shutil, "which", lambda name: None)
+    assert runners.locate_tool(cfg_with(f"gitleaks: '{outside.as_posix()}'"), "gitleaks", project)[0] is None

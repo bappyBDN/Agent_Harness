@@ -50,8 +50,11 @@ sequenceDiagram
 
    A rule with no check, or whose checks had nothing in scope, is shown as **UNVERIFIED**, never PASS.
 6. **Review** (`harness review`). This writes `.harness/review/packet.md`: the agent instructions, the last gate,
-   the findings and a size-bounded diff, all marked as untrusted data. It makes no network call. The report always
-   says `ai_review: NOT_RUN` because no model review is part of the gate.
+   the findings and a size-bounded diff, all marked as untrusted data. It makes no network call. With
+   `--run claude` (or `harness check --ai-review claude`) the packet also goes to a local agent CLI under hard
+   budget caps, after a secret scan. The result (ADVISORY_PASS, ADVISORY_WARN, CHECK_ERROR or NOT_RUN) is
+   stored and shown, marked non-authoritative: it never changes the gate or the exit code. Without it, the report
+   says `ai_review: NOT_RUN`. See [user-guide.md](user-guide.md#4-advisory-ai-review-agentrunner).
 7. **Attest** (`harness attest`). A human records a review for a rule. The attestation is bound to the hash of the
    evaluated files, so any change invalidates it.
 8. **CI** runs the same `harness check --base origin/main` against the pinned release

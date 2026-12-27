@@ -50,6 +50,18 @@ class BanditConfig(_Strict):
         return v
 
 
+class PipAuditConfig(_Strict):
+    """pip-audit has no severity data for most advisories, so every known vulnerability is reported."""
+
+
+NPM_SEVERITIES = ("low", "moderate", "high", "critical")
+
+
+class NpmAuditConfig(_Strict):
+    min_severity: Literal["low", "moderate", "high", "critical"] = "low"
+    omit_dev: bool = False  # audit production dependencies only
+
+
 class PytestSuiteConfig(_Strict):
     suite_id: str = Field(pattern=r"^[a-z0-9][a-z0-9\-]{0,63}$")
 
@@ -115,6 +127,22 @@ CATALOG: dict[str, ValidatorSpec] = {
             "Runs Bandit on Python files and reports issues at or above the configured severity.",
             "Python only; AST pattern checks are not proof of security.",
             BanditConfig,
+        ),
+        ValidatorSpec(
+            "pip-audit.python", "pip-audit (Python dependencies)", "1", "pip-audit", "2.7.0", ("python",),
+            "Audits pinned requirements*.txt files against the PyPI advisory database without installing anything "
+            "(--disable-pip --no-deps). Needs network access to the advisory service.",
+            "Only exactly pinned requirements files are audited; poetry.lock, uv.lock, Pipfile.lock and unpinned "
+            "pyproject dependencies are reported as not audited, never as clean. Offline runs are CHECK_ERROR.",
+            PipAuditConfig,
+        ),
+        ValidatorSpec(
+            "npm-audit.node", "npm audit (Node dependencies)", "1", "npm", "7.0.0", ("javascript", "typescript"),
+            "Audits package-lock.json / npm-shrinkwrap.json with `npm audit --package-lock-only` (no install, no "
+            "scripts). Project .npmrc files are not used. Needs network access to the registry.",
+            "A package.json without a committed lockfile is a finding; yarn.lock and pnpm-lock.yaml are reported "
+            "as not audited. Offline runs are CHECK_ERROR.",
+            NpmAuditConfig,
         ),
         ValidatorSpec(
             "pytest.suite", "Project test suite (pytest)", "1", "pytest", None, ("python",),
