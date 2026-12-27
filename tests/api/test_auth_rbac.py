@@ -105,25 +105,49 @@ def test_security_headers(app):
     assert r.headers["x-frame-options"] == "DENY"
 
 
+HTTP_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
+HIDDEN_ROUTES = {("GET", "/api/health/live"), ("GET", "/api/health/ready"), ("GET", "/{path:path}")}
+
+
+def api_operations(app) -> set[tuple[str, str]]:
+    """Every (method, path) the app serves, found through public contracts only.
+
+    FastAPI >= 0.16x no longer copies included routers' routes into `app.routes` (they stay wrapped), so walking
+    `app.routes` alone silently finds nothing. The OpenAPI schema lists every documented operation with prefixes
+    applied; routes hidden from the schema must be top-level and on HIDDEN_ROUTES.
+    """
+    from fastapi.routing import APIRoute
+
+    from uesh_api.main import API_PREFIX
+    from uesh_api.routers import auth, governance, knowledge, policy, rules
+
+    ops = {(m.upper(), path) for path, item in app.openapi()["paths"].items() for m in item if m.upper() in HTTP_METHODS}
+    hidden = {(m, r.path) for r in app.routes if isinstance(r, APIRoute) and not r.include_in_schema
+              for m in r.methods - {"HEAD"}}
+    assert hidden <= HIDDEN_ROUTES, f"routes hidden from the schema need review: {sorted(hidden - HIDDEN_ROUTES)}"
+    declared = set()
+    for module in (auth, governance, knowledge, policy, rules):
+        for r in module.router.routes:
+            assert r.include_in_schema, f"{r.path} is hidden from the schema, so this guard would not see it"
+            declared |= {(m, API_PREFIX + r.path) for m in r.methods - {"HEAD"}}
+    assert declared and declared <= ops, f"routes missing from the enumeration: {sorted(declared - ops)}"
+    return ops | hidden
+
+
 def test_every_api_route_requires_a_session_except_allowlist(app):
     """Guards against a new endpoint shipping without an auth dependency."""
     import re
 
-    from fastapi.routing import APIRoute
-
     public = {("GET", "/api/health/live"), ("GET", "/api/health/ready"), ("POST", "/api/v1/auth/login")}
     c = TestClient(app)
     checked = 0
-    for route in app.routes:
-        if not isinstance(route, APIRoute) or not route.path.startswith("/api/"):
+    for method, route_path in sorted(api_operations(app)):
+        if not route_path.startswith("/api/") or (method, route_path) in public:
             continue
-        path = re.sub(r"\{[^}]+\}", "00000000-0000-0000-0000-000000000000", route.path)
-        for method in route.methods - {"HEAD"}:
-            if (method, route.path) in public:
-                continue
-            r = c.request(method, path, json={})
-            assert r.status_code == 401, f"{method} {route.path} returned {r.status_code} without a session"
-            checked += 1
+        path = re.sub(r"\{[^}]+\}", "00000000-0000-0000-0000-000000000000", route_path)
+        r = c.request(method, path, json={})
+        assert r.status_code == 401, f"{method} {route_path} returned {r.status_code} without a session"
+        checked += 1
     assert checked > 60
 
 

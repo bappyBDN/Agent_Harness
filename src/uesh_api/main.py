@@ -14,6 +14,8 @@ from . import db, errors
 from .config import Settings, get_settings
 from .routers import auth, governance, knowledge, policy, rules
 
+TELEMETRY_OFF = {"tracing": False, "metrics": False, "logs": False, "operation_spans": False, "auto_configure": False}
+
 API_PREFIX = "/api/v1"
 WEB_DIST = Path(__file__).resolve().parents[2] / "apps" / "admin-web" / "dist"
 
@@ -39,7 +41,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="UESH Admin API", version="0.1.0", lifespan=lifespan,
                   docs_url="/api/docs" if settings.environment != "prod" else None,
-                  openapi_url="/api/openapi.json" if settings.environment != "prod" else None, redoc_url=None)
+                  openapi_url="/api/openapi.json" if settings.environment != "prod" else None, redoc_url=None,
+                  # Local data stays local: FastAPI's built-in OpenTelemetry instrumentation is off, and the explicit
+                  # auto_configure=False overrides FASTAPI_OTEL_AUTO_CONFIGURE so no host setting can add exporters.
+                  telemetry=TELEMETRY_OFF)
     app.state.settings = settings
     errors.install(app)
 
