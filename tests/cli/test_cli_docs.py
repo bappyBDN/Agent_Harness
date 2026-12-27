@@ -12,6 +12,8 @@ from uesh_cli.main import app
 
 DOC = (Path(__file__).resolve().parents[2] / "docs" / "cli-reference.md").read_text(encoding="utf-8")
 FLAG = re.compile(r"(?<![\w-])--[a-z][a-z0-9-]*")
+# Typer forces rich styling when GITHUB_ACTIONS / FORCE_COLOR / PY_COLORS is set (decided at import time)
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
 def sections() -> dict[str, str]:
@@ -29,7 +31,7 @@ def help_flags(command: str) -> set[str]:
     result = CliRunner().invoke(app, [*command.split(), "--help"], env={"COLUMNS": "250", "NO_COLOR": "1"},
                                 terminal_width=250)
     assert result.exit_code == 0, result.output
-    return set(FLAG.findall(result.output)) - {"--help"}
+    return set(FLAG.findall(ANSI.sub("", result.output))) - {"--help"}
 
 
 def test_every_command_is_documented():
