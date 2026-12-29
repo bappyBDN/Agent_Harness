@@ -21,3 +21,14 @@ JavaScript `crypto.getRandomValues` / `crypto.randomUUID()`. `random` and `Math.
 - Always verify the signature; pass an explicit `algorithms=[...]` allowlist.
 - Reject `alg: none`; never decode with `verify_signature: False` for authorisation decisions.
 - Check `exp`, `nbf`, `iss` and `aud`. Keep token lifetimes short.
+
+## Never keep a readable password (SEC-CRYPTO-003)
+Store only the hash. A `password_plain` column, an encrypted copy "for support", or an admin screen that shows
+passwords all mean one leak exposes every user. Copying `body.password` straight into a model is the most common
+way this happens; hash first. Password recovery is a single-use, time-limited reset link, never an email
+with the password.
+
+## Password policy (SEC-AUTHN-002)
+Require at least 12 characters and allow at least 64. Reject passwords on common and breached-password lists
+(for example Django's `CommonPasswordValidator`, or a k-anonymity breach check). Skip composition rules and
+forced periodic changes: they push users towards predictable passwords.

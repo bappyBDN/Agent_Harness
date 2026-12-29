@@ -211,3 +211,51 @@ In order:
 
 A scanner is never taken from the project being checked. In CI (`UESH_TRUSTED_KEYS` set), the scanner paths in
 `harness.yaml` are ignored entirely, because that file comes from the pull request.
+
+## 7. Audit checklist rules (added 2026-12-29)
+
+These rules map a full-stack security audit checklist onto checks. "Automatic" means a deterministic check runs;
+"needs tests" means the rule is verified only when the project declares the named suite in `harness.yaml`
+`test_suites` (otherwise it is shown as UNVERIFIED, never as passed); "guidance" means review only.
+
+| Checklist control | UESH rule | Mode / severity | How it is checked |
+|---|---|---|---|
+| No plain-text password storage | SEC-CRYPTO-003 (+ SEC-CRYPTO-001) | block / critical | Automatic: `password_plain`-style fields, `user.password = body.password` (Python, JS/TS) |
+| Strong password policy (12+) | SEC-AUTHN-002 | block / high | Automatic: `min_length` / `.min()` / `minlength` / `len(pw) < n` below 12, Django `MinimumLengthValidator` below 12; login forms are not flagged |
+| Session lifecycle and cookie flags | SEC-SESSION-001 | block / high | Automatic: Python `set_cookie` and Express `res.cookie` without explicit flags |
+| Brute force and enumeration | SEC-AUTHN-001 | review / high | Guidance |
+| Fail-closed default permissions | SEC-AUTHZ-002 | block / critical | Automatic: `if not user.permissions: return True`, `perms.get(page, True)`, `?? true` |
+| Function-level authorisation (BFLA) | SEC-AUTHZ-003 | review / critical | Needs tests: `function-authorization` |
+| Read-only vs write | SEC-AUTHZ-004 | review / high | Needs tests: `read-only-access` |
+| Tenant / SBU isolation | SEC-TENANT-001 | block / critical | Needs tests: `tenant-isolation` (required) |
+| Shared master data | SEC-AUTHZ-005 | review / high | Needs tests: `shared-data-access` |
+| Authenticated by default | SEC-AUTHN-003 | review / critical | Needs tests: `route-authentication` |
+| Segregation of duties | SEC-BIZ-001 | review / high | Needs tests: `segregation-of-duties` |
+| Post-approval immutability | SEC-BIZ-002 | review / high | Needs tests: `approval-immutability` |
+| Zip / spreadsheet bombs | SEC-UPLOAD-002 | warn / medium | Automatic: `extractall` without a size check, `load_workbook` without `read_only=True`, adm-zip `extractAllTo`, `XLSX.read` without `sheetRows` |
+| Formula injection in exports | SEC-CSV-001 | review / medium | Guidance (no reliable pattern) |
+| Stored link / HTML injection | SEC-XSS-002, SEC-XSS-001 | block / high | Automatic: Bandit B308/B701/B703, `Markup(x)` / `mark_safe(x)`; JS sinks via SEC-XSS-001 |
+| Safe template rendering | SEC-TPL-001, SEC-TPL-002 | block / high; warn / medium | Automatic: templates compiled from variables (SSTI); `template.format(**ctx)` on stored templates |
+| Upload storage and SSRF | SEC-UPLOAD-001, SEC-SSRF-001 | review / high | SSRF automatic for Python `requests`; uploads guidance |
+| Parameterised queries | SEC-INJ-001 | block / high | Automatic (Python, JS/TS) |
+| Security headers | SEC-HEADERS-001 | review / medium | Automatic for disabled helmet protections; otherwise guidance |
+| CSRF | SEC-CSRF-001 | review / medium | Automatic: `@csrf_exempt`, `@csrf.exempt`, `WTF_CSRF_ENABLED = False` |
+| Clean repository and history | SEC-REPO-001, SEC-REPO-002, SEC-SECRET-001, SEC-SECRET-002 | block / high; warn / medium | Automatic: `repo.sensitive-files`, `gitleaks.secrets`, `gitleaks.history` |
+| Network and port isolation | SEC-NET-001 | block / high | Automatic for compose files: `compose.ports` |
+| Proxy secret, API docs | SEC-PROXY-002, SEC-CONFIG-002, SEC-PROXY-001 | warn / medium | Automatic: `==` on secrets and signatures, FastAPI without `openapi_url`, unconditional Swagger UI |
+| Backup encryption | SEC-BACKUP-001 | review / high | Guidance; dumps committed to the repo are caught by SEC-REPO-001 |
+
+**Built-in repository validators** (no external tool besides git and gitleaks; admins choose options from a fixed
+list, never paths or commands):
+
+| Validator | What it does | States |
+|---|---|---|
+| `repo.sensitive-files` | Every committable file (tracked, or untracked and not ignored) is checked by name and file signature: `.env` files (templates such as `.env.example` are allowed), private keys and key stores, SQLite files and database dumps, spreadsheets. With `gitignore:` set it asks `git check-ignore` whether `.gitignore` covers each pattern; global excludes are ignored. | FAIL with one finding per file or missing pattern; NOT_RUN for the `.gitignore` part outside a git repository |
+| `compose.ports` | Parses `docker-compose*.yml` / `compose*.yaml`. Flags database, cache and broker ports (PostgreSQL, MySQL, Redis, MongoDB, RabbitMQ, Kafka, …) published on any interface other than loopback, and, when an nginx/caddy/traefik/haproxy/envoy service exists, other services that publish ports around it. | NO_TARGETS without compose files; CHECK_ERROR for unparsable YAML |
+| `gitleaks.history` | `gitleaks git` over the history of all refs (newest `max_commits`) with the default rules. The project's `.gitleaks.toml`, `.gitleaksignore` and `gitleaks:allow` comments are not used. | Runs only with `harness check --all` (NO_TARGETS otherwise); a shallow CI clone has little history |
+
+**Fixing what they find.** Remove committed sensitive files with `git rm --cached FILE`, add the pattern to
+`.gitignore`, and rotate what they exposed. A secret in history stays readable in every clone: rotate it, then
+record a governed exception for the old commit (or rewrite history after rotating). A compose finding is fixed
+by deleting the `ports:` entry (services still reach each other on the compose network) or binding it to
+`127.0.0.1`.

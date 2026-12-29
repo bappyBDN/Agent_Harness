@@ -1,0 +1,188 @@
+import hmac
+import zipfile
+
+import jinja2
+import openpyxl
+from django.views.decorators.csrf import csrf_exempt
+from fastapi import FastAPI
+from flask import render_template_string, request
+from markupsafe import Markup
+from openpyxl import load_workbook
+from pydantic import BaseModel, Field, constr
+from sqlalchemy import Column, String
+
+
+class User(Base):
+    password_plain = Column(String)  # expect: uesh.python.plaintext-password-field
+    password_hash = Column(String)
+
+
+class UserOut(BaseModel):
+    plain_password: str  # expect: uesh.python.plaintext-password-field
+    password_decrypted: str = ""  # expect: uesh.python.plaintext-password-field
+    email: str
+
+
+def store(user, body, form):
+    user.cleartext_password = body.password  # expect: uesh.python.plaintext-password-field
+    row = {"password_plain": body.password}  # expect: uesh.python.plaintext-password-field
+    raw_password = form["password"]
+    user.set_password(raw_password)
+    user.password_hash = hasher.hash(body.password)
+    return row
+
+
+def register(body, db):
+    user = User(email=body.email, password=body.password)  # expect: uesh.python.password-copied-from-request
+    user.password = body.password  # expect: uesh.python.password-copied-from-request
+    user.password = request.form["password"]  # expect: uesh.python.password-copied-from-request
+    ok = User(email=body.email, password=hasher.hash(body.password))
+    login(username=body.email, password=body.password)
+    return user, ok
+
+
+class SignUp(BaseModel):
+    password: str = Field(min_length=8)  # expect: uesh.python.short-password-min-length
+    new_password: constr(min_length=6)  # expect: uesh.python.short-password-min-length
+    username: str = Field(min_length=3)
+
+
+class SignUpOk(BaseModel):
+    password: str = Field(min_length=12, max_length=128)
+
+
+class LoginRequest(BaseModel):
+    password: str = Field(min_length=8, max_length=256)
+
+
+class ChangePassword(BaseModel):
+    current_password: str = Field(min_length=1)
+    new_password: str = Field(min_length=10)  # expect: uesh.python.short-password-min-length
+
+
+def check_password(password):
+    if len(password) < 8:  # expect: uesh.python.short-password-min-length
+        raise ValueError("too short")
+    if len(password) < 12:
+        raise ValueError("too short")
+
+
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},  # expect: uesh.python.short-password-min-length
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 9}},  # expect: uesh.python.short-password-min-length
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 14}},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+]
+
+
+def can_view(user, page):
+    if not user.permissions:  # expect: uesh.python.fail-open-permissions
+        return True
+    return page in user.permissions
+
+
+def can_edit(user, page):
+    if user.allowed_pages is None:  # expect: uesh.python.fail-open-permissions
+        return True
+    return page in user.allowed_pages
+
+
+def pages_for(user):
+    if not user.roles:  # expect: uesh.python.fail-open-permissions
+        return ALL_PAGES
+    return user.roles
+
+
+def lookup(perms, page):
+    return perms.get(page, True)  # expect: uesh.python.fail-open-permissions
+
+
+def requires(required_roles, user):
+    if not required_roles:
+        return True
+    if not user.permissions:
+        return False
+    return bool(set(required_roles) & set(user.roles))
+
+
+@csrf_exempt  # expect: uesh.python.csrf-disabled
+def webhook(request):
+    return None
+
+
+@csrf.exempt  # expect: uesh.python.csrf-disabled
+def api_hook():
+    return None
+
+
+WTF_CSRF_ENABLED = False  # expect: uesh.python.csrf-disabled
+
+
+def configure(app):
+    app.config["WTF_CSRF_ENABLED"] = False  # expect: uesh.python.csrf-disabled
+
+
+def render(tpl, env, ctx, reminder):
+    a = render_template_string(tpl, **ctx)  # expect: uesh.python.template-from-variable
+    b = render_template_string("<p>{{ name }}</p>", name=ctx["name"])
+    c = jinja2.Template(reminder.body).render(**ctx)  # expect: uesh.python.template-from-variable
+    d = env.from_string(tpl).render(**ctx)  # expect: uesh.python.template-from-variable
+    e = env.from_string("Hello {{ name }}").render(**ctx)
+    return a, b, c, d, e
+
+
+GREETING = "Hello {name}"
+
+
+def notify(reminder, template, ctx):
+    one = reminder.template.format(**ctx)  # expect: uesh.python.stored-format-template
+    two = template.format_map(ctx)  # expect: uesh.python.stored-format-template
+    three = GREETING.format(**ctx)
+    four = "Hi {name}".format(**ctx)
+    return one, two, three, four
+
+
+def show(name, note):
+    a = Markup(name)  # expect: uesh.python.markup-from-variable
+    b = Markup(f"<b>{note}</b>")  # expect: uesh.python.markup-from-variable
+    c = Markup("<br>")
+    return a, b, c
+
+
+def unpack(upload, dest):
+    with zipfile.ZipFile(upload) as z:
+        z.extractall(dest)  # expect: uesh.python.archive-extract-unbounded
+
+
+def unpack_checked(upload, dest, limit):
+    with zipfile.ZipFile(upload) as z:
+        if sum(i.file_size for i in z.infolist()) > limit:
+            raise ValueError("archive too large")
+        z.extractall(dest)
+
+
+def read_sheet(path):
+    wb = openpyxl.load_workbook(path)  # expect: uesh.python.workbook-full-load
+    wb2 = load_workbook(path, data_only=True)  # expect: uesh.python.workbook-full-load
+    wb3 = load_workbook(path, read_only=True)
+    return wb, wb2, wb3
+
+
+app = FastAPI()  # expect: uesh.python.api-docs-default-on
+app2 = FastAPI(title="x", docs_url=None)  # expect: uesh.python.api-docs-default-on
+app3 = FastAPI(title="x", openapi_url=None)
+app4 = FastAPI(docs_url=None, redoc_url=None)
+
+
+def proxy_ok(request, settings):
+    if request.headers.get("X-Proxy-Secret") != settings.proxy_secret:  # expect: uesh.python.secret-compare-not-constant-time
+        raise PermissionError
+    if signature == expected:  # expect: uesh.python.secret-compare-not-constant-time
+        return True
+    if hmac.new(key, body, "sha256").hexdigest() != request.headers["X-Hub-Signature"]:  # expect: uesh.python.secret-compare-not-constant-time
+        return False
+    if row.entry_hash != digest:
+        return False
+    if settings.api_key is None or settings.signature_header == "X-Sig":
+        return False
+    return hmac.compare_digest(signature, expected)

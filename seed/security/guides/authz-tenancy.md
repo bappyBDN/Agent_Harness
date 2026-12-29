@@ -28,3 +28,20 @@ consumer), object storage (per-tenant prefixes plus authorisation) and search in
 Bind a test suite that proves tenant A cannot read, update or delete tenant B's data. Declare it in
 `harness.yaml` under `test_suites` and bind it to the rule with the `pytest.suite` validator. A missing
 suite makes the gate INCOMPLETE; it never silently passes.
+
+## Deny by default (SEC-AUTHN-003, SEC-AUTHZ-002)
+Require authentication for every route through middleware or a router dependency, and keep a short, reviewed
+list of public routes. Add a test that lists every registered route and fails when one outside that list
+answers without credentials.
+
+An empty permission list means **no** access. Code such as `if not user.permissions: return True` grants
+everything to every new or half-provisioned account.
+
+## Module and action permissions (SEC-AUTHZ-003, SEC-AUTHZ-004, SEC-AUTHZ-005)
+Check the permission for the exact module *and* action on each endpoint: `view`, `create`, `edit`, `export`.
+A view permission never allows writes (including first-time setup and bulk import), and a permission for one
+module (Production) never opens another (Finance). Shared lookup tables used by every tenant or business unit
+(banks, suppliers, ports, exchange rates) are editable only by administrators.
+
+Bind each of these to a negative test suite (`route-authentication`, `function-authorization`,
+`read-only-access`, `shared-data-access`) to have them verified; without one they stay unverified.

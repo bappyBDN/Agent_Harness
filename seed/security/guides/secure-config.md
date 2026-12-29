@@ -18,3 +18,13 @@ When the server fetches a URL influenced by a user:
 - Never log passwords, tokens, API keys, session identifiers or full bodies containing personal data.
 - Redact at the logging boundary (structured logging with a deny-list of keys).
 - Clients receive a generic error message and a request ID; details stay in server logs.
+
+## Network exposure (SEC-NET-001)
+Never publish database, cache or broker ports: `ports: ["5432:5432"]` opens PostgreSQL to the internet, and
+Docker's published ports skip many host firewalls. Leave internal services on the compose network, or bind
+them to `127.0.0.1:5432:5432` for local tools. When a reverse proxy fronts the app, the app container publishes
+nothing. Also close direct app ports (such as 8765) at the host firewall.
+
+## API docs (SEC-CONFIG-002)
+Turn off `/docs`, `/redoc` and `/openapi.json` in production, for example
+`FastAPI(openapi_url=None if prod else "/openapi.json")`, or serve them only behind authentication.

@@ -1,0 +1,96 @@
+import express, { Request, Response } from "express";
+import helmet from "helmet";
+import Handlebars from "handlebars";
+import AdmZip from "adm-zip";
+import * as XLSX from "xlsx";
+import swaggerUi from "swagger-ui-express";
+import { z } from "zod";
+
+const app = express();
+
+export class UserRecord {
+  passwordPlain: string = ""; // expect: uesh.js.plaintext-password-field
+  passwordHash = "";
+}
+
+export function save(user: any, body: any) {
+  user.password_plain = body.password; // expect: uesh.js.plaintext-password-field
+  const out = { email: user.email, plainPassword: body.password }; // expect: uesh.js.plaintext-password-field
+  const ok = { email: user.email, passwordHash: hash(body.password) };
+  return [out, ok];
+}
+
+export const SignUp = z.object({
+  email: z.string().email(),
+  password: z.string().min(8).max(128), // expect: uesh.js.short-password-min-length
+  name: z.string().min(2),
+});
+
+export const SignUpOk = z.object({ password: z.string().min(12).max(128), name: z.string().min(1) });
+export const Login = z.object({ email: z.string().email(), password: z.string().min(1) });
+
+export const schema = {
+  password: { type: String, required: true, minlength: 6 }, // expect: uesh.js.short-password-min-length
+  username: { type: String, minlength: 3 },
+};
+
+export function tooShort(password: string, form: any): boolean {
+  if (password.length < 8) return true; // expect: uesh.js.short-password-min-length
+  if (form.newPassword.length < 10) return true; // expect: uesh.js.short-password-min-length
+  return password.length < 12;
+}
+
+export function canView(user: any, page: string): boolean {
+  if (!user.permissions) return true; // expect: uesh.js.fail-open-permissions
+  if (user.allowedPages.length === 0) { // expect: uesh.js.fail-open-permissions
+    return true;
+  }
+  const granted = user.pagePermissions[page] ?? true; // expect: uesh.js.fail-open-permissions
+  return granted && user.permissions.includes(page);
+}
+
+export function requires(requiredRoles: string[], user: any): boolean {
+  if (!requiredRoles.length) return true;
+  if (!user.roles) return false;
+  return requiredRoles.some((r) => user.roles.includes(r));
+}
+
+app.get("/login", (req: Request, res: Response) => {
+  res.cookie("sid", "x"); // expect: uesh.js.cookie-missing-flags
+  res.cookie("sid", "x", { httpOnly: true, secure: true }); // expect: uesh.js.cookie-missing-flags
+  res.cookie("sid", "x", { httpOnly: true, secure: false, sameSite: "lax" }); // expect: uesh.js.cookie-missing-flags
+  res.cookie("sid", "x", { sameSite: "strict", httpOnly: true, secure: true });
+  res.send("ok");
+});
+
+app.use(helmet({ contentSecurityPolicy: false })); // expect: uesh.js.helmet-protection-disabled
+app.use(helmet({ frameguard: false, hsts: { maxAge: 31536000 } })); // expect: uesh.js.helmet-protection-disabled
+app.use(helmet());
+
+export function renderStored(tpl: string, ctx: object): string {
+  const fn = Handlebars.compile(tpl); // expect: uesh.js.template-from-variable
+  const fixed = Handlebars.compile("<p>{{name}}</p>");
+  return fn(ctx) + fixed(ctx);
+}
+
+export function unzip(buf: Buffer, dest: string): void {
+  new AdmZip(buf).extractAllTo(dest, true); // expect: uesh.js.archive-extract-unbounded
+}
+
+export function sheet(buf: Buffer) {
+  const a = XLSX.read(buf); // expect: uesh.js.spreadsheet-unbounded
+  const b = XLSX.read(buf, { type: "buffer" }); // expect: uesh.js.spreadsheet-unbounded
+  const c = XLSX.read(buf, { type: "buffer", sheetRows: 5000 });
+  return [a, b, c];
+}
+
+app.use("/docs", swaggerUi.serve, swaggerUi.setup({})); // expect: uesh.js.api-docs-unconditional
+if (process.env.NODE_ENV !== "production") {
+  app.use("/api-docs", swaggerUi.serve, swaggerUi.setup({}));
+}
+
+export function proxyOk(req: Request, settings: any): boolean {
+  if (req.get("x-proxy-secret") !== settings.proxySecret) return false; // expect: uesh.js.secret-compare-not-constant-time
+  if (settings.webhookKey === undefined) return false;
+  return settings.signatureHeader === "x-sig";
+}

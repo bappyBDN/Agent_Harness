@@ -356,6 +356,7 @@
   enforcement: {mode: block, mandatory: true, waivable: true}
   checks:
     - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.cookie-missing-flags]}, required: true}
+    - {validator: semgrep.local, config: {ruleset: uesh-js-security, rule_ids: [uesh.js.cookie-missing-flags]}, required: true}
   guides: [KB-WEB-SECURITY]
   sources:
     - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-V7 Session Management, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
@@ -393,10 +394,12 @@
   name: Security headers on every response
   severity: medium
   priority: 70
-  short_directive: Send Strict-Transport-Security, a restrictive Content-Security-Policy, X-Content-Type-Options nosniff, a frame-ancestors policy and a Referrer-Policy from the app or the load balancer, and keep them under test.
+  short_directive: Send Strict-Transport-Security, a restrictive Content-Security-Policy without inline scripts, X-Content-Type-Options nosniff, frame-ancestors 'none' (or X-Frame-Options DENY) and a Referrer-Policy from the app or the load balancer, and keep them under test.
   rationale: These headers turn whole classes of attacks (downgrade, script injection, MIME sniffing, clickjacking) into blocked requests.
   applies_when: {field: project.exposes_api, operator: eq, value: true}
   enforcement: {mode: review, mandatory: false, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-js-security, rule_ids: [uesh.js.helmet-protection-disabled]}, required: true}
   guides: [KB-WEB-SECURITY]
   sources:
     - {framework: OWASP ASVS 5.0.0, reference: v5.0.0-V3 Web Frontend Security, url: "https://asvs.owasp.org/", license: CC-BY-SA-4.0}
@@ -575,3 +578,393 @@
     - {framework: OWASP Cheat Sheet Series, reference: Third_Party_Payment_Gateway_Integration, url: "https://cheatsheetseries.owasp.org/cheatsheets/Third_Party_Payment_Gateway_Integration_Cheat_Sheet.html", license: CC-BY-SA-4.0}
   technologies: [python]
   tags: [payments, pci, cards]
+
+# ---------------------------------------------------------------------------------------------------------------
+# Rules added from the full-stack audit checklist (2026-12). Original UESH wording; sources are cited, not copied.
+
+- public_id: SEC-CRYPTO-003
+  category: security.cryptography
+  name: No plain-text or recoverable password storage
+  severity: critical
+  priority: 99
+  short_directive: Store only a one-way Argon2id or bcrypt hash of each password. Never keep a plain-text, encrypted or decrypted copy in the database, logs, backups or API responses, never show a password to an admin, and replace "send me my password" with a single-use, time-limited reset link.
+  rationale: A readable password exposes the user on every other site where they reuse it, and any admin, backup or SQL injection becomes a full account takeover.
+  applies_when: {field: project.has_auth, operator: eq, value: true}
+  enforcement: {mode: block, mandatory: true, waivable: false}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.plaintext-password-field, uesh.python.password-copied-from-request]}, required: true}
+    - {validator: semgrep.local, config: {ruleset: uesh-js-security, rule_ids: [uesh.js.plaintext-password-field]}, required: true}
+  guides: [KB-CRYPTO]
+  sources:
+    - {framework: OWASP Cheat Sheet Series, reference: Password_Storage_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+    - {framework: OWASP Cheat Sheet Series, reference: Forgot_Password_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: "CWE-256, CWE-257", url: "https://cwe.mitre.org/data/definitions/256.html"}
+  technologies: [python, javascript, typescript]
+  tags: [passwords, authentication, cryptography]
+  examples:
+    - {kind: bad, language: python, code: "user.password = body.password"}
+    - {kind: good, language: python, code: "user.password_hash = argon2.PasswordHasher().hash(body.password)"}
+
+- public_id: SEC-AUTHN-002
+  category: security.authentication
+  name: Strong password policy
+  severity: high
+  priority: 88
+  short_directive: Require passwords of at least 12 characters (allow at least 64), reject passwords found in common-password and breached-password lists, and do not impose composition rules or periodic forced changes.
+  rationale: Length is what makes guessing and cracking expensive; short minimums and missing blocklists leave accounts open to password spraying.
+  applies_when: {field: project.has_auth, operator: eq, value: true}
+  enforcement: {mode: block, mandatory: true, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.short-password-min-length]}, required: true}
+    - {validator: semgrep.local, config: {ruleset: uesh-js-security, rule_ids: [uesh.js.short-password-min-length]}, required: true}
+  guides: [KB-CRYPTO]
+  sources:
+    - {framework: OWASP Cheat Sheet Series, reference: Authentication_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: CWE-521, url: "https://cwe.mitre.org/data/definitions/521.html"}
+  technologies: [python, javascript, typescript]
+  tags: [passwords, authentication]
+  examples:
+    - {kind: bad, language: python, code: "password: str = Field(min_length=8)"}
+    - {kind: good, language: python, code: "password: str = Field(min_length=12, max_length=128)  # plus a breached-password check"}
+
+- public_id: SEC-AUTHN-003
+  category: security.authentication
+  name: Authenticated by default
+  severity: critical
+  priority: 97
+  short_directive: Require an authenticated session on every route through middleware or a router-level dependency, and keep an explicit, reviewed allowlist of public routes (login, logout, password reset, health). Add a test that enumerates all routes and fails when a non-allowlisted route answers without credentials.
+  rationale: Per-route opt-in authentication fails silently the first time someone forgets it on a new endpoint.
+  applies_when: {all: [{field: project.has_auth, operator: eq, value: true}, {field: project.exposes_api, operator: eq, value: true}]}
+  enforcement: {mode: review, mandatory: true, waivable: false}
+  checks:
+    - {validator: pytest.suite, config: {suite_id: route-authentication}, required: false}
+  guides: [KB-AUTHZ-TENANCY]
+  sources:
+    - {framework: OWASP Cheat Sheet Series, reference: Authorization_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: CWE-306, url: "https://cwe.mitre.org/data/definitions/306.html"}
+  tags: [authentication, deny-by-default, api]
+
+- public_id: SEC-AUTHZ-002
+  category: security.authorization
+  name: Fail-closed default permissions
+  severity: critical
+  priority: 96
+  short_directive: Treat a user with no roles, pages or permissions as having no access. Grant access only from an explicit permission, never because a permission list is empty, missing or unknown, and default new accounts to no access.
+  rationale: Treating an empty permission list as everything turns every provisioning mistake and every new account into full access.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: block, mandatory: true, waivable: false}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.fail-open-permissions]}, required: true}
+    - {validator: semgrep.local, config: {ruleset: uesh-js-security, rule_ids: [uesh.js.fail-open-permissions]}, required: true}
+  guides: [KB-AUTHZ-TENANCY]
+  sources:
+    - {framework: OWASP Cheat Sheet Series, reference: Authorization_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: "CWE-276, CWE-636", url: "https://cwe.mitre.org/data/definitions/636.html"}
+  tags: [authorization, fail-closed]
+  examples:
+    - {kind: bad, language: python, code: "if not user.permissions:\n    return True"}
+    - {kind: good, language: python, code: "return page in (user.permissions or set())"}
+
+- public_id: SEC-AUTHZ-003
+  category: security.authorization
+  name: Function-level authorisation on the server
+  severity: critical
+  priority: 96
+  short_directive: Every endpoint, including list, export and download endpoints, must check on the server that the caller holds the permission for that module and that action. Hiding menus or buttons is not access control, and a permission for one module never implies another.
+  rationale: Broken function-level authorisation lets any logged-in user call admin or other-department endpoints directly.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: review, mandatory: true, waivable: false}
+  checks:
+    - {validator: pytest.suite, config: {suite_id: function-authorization}, required: false}
+  guides: [KB-AUTHZ-TENANCY]
+  sources:
+    - {framework: OWASP API Security Top 10 2023, reference: API5:2023 Broken Function Level Authorization, url: "https://owasp.org/API-Security/editions/2023/en/0xa5-broken-function-level-authorization/", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: "CWE-285, CWE-862", url: "https://cwe.mitre.org/data/definitions/862.html"}
+  tags: [authorization, bfla, api]
+
+- public_id: SEC-AUTHZ-004
+  category: security.authorization
+  name: View-only permission never writes
+  severity: high
+  priority: 90
+  short_directive: Check the write permission, not just the view permission, on every create, update, delete, import and first-time setup endpoint, so users with view-only access are rejected by the API.
+  rationale: Endpoints that check "can see this module" for writes let read-only users change records, often through first-time setup or bulk import paths.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: review, mandatory: true, waivable: true}
+  checks:
+    - {validator: pytest.suite, config: {suite_id: read-only-access}, required: false}
+  guides: [KB-AUTHZ-TENANCY]
+  sources:
+    - {framework: OWASP API Security Top 10 2023, reference: API5:2023 Broken Function Level Authorization, url: "https://owasp.org/API-Security/editions/2023/en/0xa5-broken-function-level-authorization/", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: CWE-285, url: "https://cwe.mitre.org/data/definitions/285.html"}
+  tags: [authorization, read-only]
+
+- public_id: SEC-AUTHZ-005
+  category: security.authorization
+  name: Shared reference data is admin-write only
+  severity: high
+  priority: 85
+  short_directive: Let only authorised administrators create, rename or delete shared lookup data used by every tenant or business unit (banks, suppliers, ports, currencies, exchange rates); give other users read-only access and audit each change.
+  rationale: One business unit editing shared master data silently changes every other unit's records and reports.
+  applies_when: {field: project.multi_tenant, operator: eq, value: true}
+  enforcement: {mode: review, mandatory: true, waivable: true}
+  checks:
+    - {validator: pytest.suite, config: {suite_id: shared-data-access}, required: false}
+  guides: [KB-AUTHZ-TENANCY]
+  sources:
+    - {framework: OWASP API Security Top 10 2023, reference: API5:2023 Broken Function Level Authorization, url: "https://owasp.org/API-Security/editions/2023/en/0xa5-broken-function-level-authorization/", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: CWE-285, url: "https://cwe.mitre.org/data/definitions/285.html"}
+  tags: [authorization, tenancy, master-data]
+
+- public_id: SEC-BIZ-001
+  category: security.business_logic
+  name: Segregation of duties in approvals
+  severity: high
+  priority: 88
+  short_directive: Enforce on the server that the person who creates or submits a record cannot be its reviewer, recommender or approver, including through delegation or a second account they control, and reject approval chains that repeat the same person.
+  rationale: Self-approval removes the only control a workflow exists to provide and is a classic fraud path.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: review, mandatory: true, waivable: true}
+  checks:
+    - {validator: pytest.suite, config: {suite_id: segregation-of-duties}, required: false}
+  guides: [KB-BUSINESS-LOGIC]
+  sources:
+    - {framework: OWASP API Security Top 10 2023, reference: API6:2023 Unrestricted Access to Sensitive Business Flows, url: "https://owasp.org/API-Security/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: CWE-841, url: "https://cwe.mitre.org/data/definitions/841.html"}
+  tags: [business-logic, approvals, segregation-of-duties]
+
+- public_id: SEC-BIZ-002
+  category: security.business_logic
+  name: Approved records are immutable
+  severity: high
+  priority: 85
+  short_directive: Lock the approved fields of a record (amounts, targets, savings, dates, parties) once it is approved. Any later change must return the record to the approval workflow and require fresh approval; an audit log entry alone is not enough.
+  rationale: Editing a record after approval lets anyone bypass the approval that the figures were supposed to pass.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: review, mandatory: true, waivable: true}
+  checks:
+    - {validator: pytest.suite, config: {suite_id: approval-immutability}, required: false}
+  guides: [KB-BUSINESS-LOGIC]
+  sources:
+    - {framework: OWASP API Security Top 10 2023, reference: API6:2023 Unrestricted Access to Sensitive Business Flows, url: "https://owasp.org/API-Security/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: CWE-841, url: "https://cwe.mitre.org/data/definitions/841.html"}
+  tags: [business-logic, approvals, integrity]
+
+- public_id: SEC-UPLOAD-002
+  category: security.request
+  name: Bounded archive and spreadsheet parsing
+  severity: medium
+  priority: 75
+  short_directive: Before extracting or parsing an uploaded archive or workbook, check the compressed size, the total uncompressed size and the entry count against fixed limits, reject absolute and ../ entry paths, and read spreadsheets in streaming or read-only mode with a maximum row count.
+  rationale: A few kilobytes of crafted zip or .xlsx can expand to gigabytes and take the server down (decompression bomb).
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: warn, mandatory: false, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.archive-extract-unbounded, uesh.python.workbook-full-load]}, required: true}
+    - {validator: semgrep.local, config: {ruleset: uesh-js-security, rule_ids: [uesh.js.archive-extract-unbounded, uesh.js.spreadsheet-unbounded]}, required: true}
+  guides: [KB-WEB-SECURITY]
+  sources:
+    - {framework: OWASP Cheat Sheet Series, reference: File_Upload_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: "CWE-409, CWE-770", url: "https://cwe.mitre.org/data/definitions/409.html"}
+  technologies: [python, javascript, typescript]
+  tags: [uploads, dos, zip-bomb]
+
+- public_id: SEC-CSV-001
+  category: security.output_encoding
+  name: Neutralise formulas in CSV and Excel exports
+  severity: medium
+  priority: 70
+  short_directive: In every CSV or spreadsheet export, prefix text cells that start with =, +, -, @, tab or carriage return with a single quote (leave real numbers as numbers), so spreadsheet programs show them as text instead of running them as formulas.
+  rationale: A name such as =HYPERLINK(...) stored by one user becomes a live formula, phishing link or data-exfiltration call on another user's machine when the export is opened.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: review, mandatory: false, waivable: true}
+  guides: [KB-XSS]
+  sources:
+    - {framework: OWASP Community, reference: CSV Injection, url: "https://owasp.org/www-community/attacks/CSV_Injection", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: CWE-1236, url: "https://cwe.mitre.org/data/definitions/1236.html"}
+  tags: [exports, csv-injection, spreadsheets]
+  examples:
+    - {kind: good, language: python, code: "def cell(v):\n    if isinstance(v, str) and v[:1] in ('=', '+', '-', '@', '\\t', '\\r'):\n        return \"'\" + v\n    return v"}
+
+- public_id: SEC-XSS-002
+  category: security.output_encoding
+  name: Escape stored text in server-rendered HTML
+  severity: high
+  priority: 85
+  short_directive: Keep template auto-escaping on, never mark user or imported text (names, categories, comments) as safe HTML, render it as text without auto-linking, and allow links only with an http or https scheme you have validated.
+  rationale: Stored text that renders as markup becomes clickable phishing links or stored XSS for every user who views it.
+  applies_when: {field: project.languages, operator: contains, value: python}
+  enforcement: {mode: block, mandatory: true, waivable: true}
+  checks:
+    - {validator: bandit.python, config: {tests: [B308, B701, B703], min_severity: medium}, required: true}
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.markup-from-variable]}, required: true}
+  guides: [KB-XSS]
+  sources:
+    - {framework: OWASP Cheat Sheet Series, reference: Cross_Site_Scripting_Prevention_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: CWE-79, url: "https://cwe.mitre.org/data/definitions/79.html"}
+  technologies: [python, jinja2, django]
+  tags: [xss, html-injection, templates]
+
+- public_id: SEC-TPL-001
+  category: security.injection
+  name: No server-side template injection
+  severity: high
+  priority: 88
+  short_directive: Compile templates only from files or constants that ship with the code. Never build a template from user input or database text; pass user values to a fixed template as context variables.
+  rationale: Template engines can call arbitrary code, so a user-controlled template is remote code execution.
+  enforcement: {mode: block, mandatory: true, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.template-from-variable]}, required: true}
+    - {validator: semgrep.local, config: {ruleset: uesh-js-security, rule_ids: [uesh.js.template-from-variable]}, required: true}
+  guides: [KB-INJECTION]
+  sources:
+    - {framework: CWE, reference: CWE-1336, url: "https://cwe.mitre.org/data/definitions/1336.html"}
+  technologies: [python, javascript, typescript]
+  tags: [injection, ssti, templates]
+
+- public_id: SEC-TPL-002
+  category: security.injection
+  name: Validate stored message templates
+  severity: medium
+  priority: 70
+  short_directive: When an admin saves a message or reminder template, check that it parses and uses only allowlisted {placeholders}; render it with a safe substitution (string.Template.safe_substitute or a sandboxed engine), and catch rendering errors per message so one bad template cannot stop the notification worker.
+  rationale: str.format on stored templates raises on a stray brace and can read object attributes ({user.__class__}), which crashes workers and leaks data.
+  applies_when: {field: project.languages, operator: contains, value: python}
+  enforcement: {mode: warn, mandatory: false, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.stored-format-template]}, required: true}
+  guides: [KB-INJECTION]
+  sources:
+    - {framework: CWE, reference: CWE-134, url: "https://cwe.mitre.org/data/definitions/134.html"}
+  technologies: [python]
+  tags: [templates, notifications, robustness]
+
+- public_id: SEC-CSRF-001
+  category: security.request
+  name: CSRF protection on state-changing requests
+  severity: medium
+  priority: 80
+  short_directive: Protect every cookie-authenticated POST, PUT, PATCH and DELETE with an anti-CSRF token or a verified Origin/Fetch-Metadata check, together with SameSite cookies. Never switch protection off globally; exempt only endpoints that authenticate each request another way (for example signed webhooks), and record why.
+  rationale: Without it, any website the user visits can submit forms and API calls with the user's session.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: review, mandatory: true, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.csrf-disabled]}, required: true}
+  guides: [KB-WEB-SECURITY]
+  sources:
+    - {framework: OWASP Cheat Sheet Series, reference: Cross-Site_Request_Forgery_Prevention_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: CWE-352, url: "https://cwe.mitre.org/data/definitions/352.html"}
+  tags: [csrf, sessions]
+
+- public_id: SEC-CONFIG-002
+  category: security.configuration
+  name: No interactive API docs in production
+  severity: medium
+  priority: 65
+  short_directive: Disable interactive API docs and the machine-readable schema (/docs, /redoc, /openapi.json, Swagger UI) in production, or put them behind authentication; enable them only from configuration in development.
+  rationale: Public API docs hand attackers a complete map of endpoints, parameters and admin operations.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: warn, mandatory: false, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.api-docs-default-on]}, required: true}
+    - {validator: semgrep.local, config: {ruleset: uesh-js-security, rule_ids: [uesh.js.api-docs-unconditional]}, required: true}
+  guides: [KB-SECURE-CONFIG]
+  sources:
+    - {framework: OWASP API Security Top 10 2023, reference: API9:2023 Improper Inventory Management, url: "https://owasp.org/API-Security/editions/2023/en/0xa9-improper-inventory-management/", license: CC-BY-SA-4.0}
+    - {framework: OWASP API Security Top 10 2023, reference: API8:2023 Security Misconfiguration, url: "https://owasp.org/API-Security/editions/2023/en/0xa8-security-misconfiguration/", license: CC-BY-SA-4.0}
+  tags: [configuration, api-docs]
+
+- public_id: SEC-PROXY-002
+  category: security.request
+  name: Authenticate the proxy-to-backend hop
+  severity: medium
+  priority: 70
+  short_directive: When the backend trusts headers set by a reverse proxy, require a high-entropy shared secret (at least 32 random characters, from the secret store) or mTLS on that hop, compare it in constant time, and reject requests without it so other containers on the host cannot bypass the proxy.
+  rationale: Any process that can reach the backend port directly can otherwise forge client IPs, skip rate limits and impersonate the proxy.
+  applies_when: {field: project.exposes_api, operator: eq, value: true}
+  enforcement: {mode: warn, mandatory: false, waivable: true}
+  checks:
+    - {validator: semgrep.local, config: {ruleset: uesh-python-security, rule_ids: [uesh.python.secret-compare-not-constant-time]}, required: true}
+    - {validator: semgrep.local, config: {ruleset: uesh-js-security, rule_ids: [uesh.js.secret-compare-not-constant-time]}, required: true}
+  guides: [KB-WEB-SECURITY]
+  sources:
+    - {framework: CWE, reference: "CWE-290, CWE-208", url: "https://cwe.mitre.org/data/definitions/290.html"}
+  tags: [proxy, secrets, timing]
+
+- public_id: SEC-REPO-001
+  category: security.secrets
+  name: No credentials, keys, databases or data exports in the repository
+  severity: high
+  priority: 98
+  short_directive: Never commit .env files, private keys, key stores, SQLite or other database files, database dumps or spreadsheet exports. Remove any that are committed (git rm --cached), add them to .gitignore and rotate whatever they exposed.
+  rationale: Repository files are copied to every clone, fork, CI runner and backup; a committed dump or key leaks data and access permanently.
+  enforcement: {mode: block, mandatory: true, waivable: true}
+  checks:
+    - {validator: repo.sensitive-files, config: {categories: [env, private-key, database, spreadsheet], gitignore: []}, required: true}
+  guides: [KB-SECRETS]
+  sources:
+    - {framework: OWASP Cheat Sheet Series, reference: Secrets_Management_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: "CWE-538, CWE-312", url: "https://cwe.mitre.org/data/definitions/538.html"}
+  tags: [secrets, repository, data-protection]
+
+- public_id: SEC-REPO-002
+  category: security.secrets
+  name: .gitignore blocks sensitive file types
+  severity: medium
+  priority: 70
+  short_directive: Keep .env, *.sql, *.dump, *.db and *.xlsx in the repository's .gitignore so local credentials, dumps and exports cannot be committed by accident; commit only templates such as .env.example, and force-add a reviewed file only when it is genuinely needed.
+  rationale: Developers keep local environment files, dumps and exports next to the code; an ignore rule stops the mistake before it reaches history.
+  enforcement: {mode: warn, mandatory: false, waivable: true}
+  checks:
+    - {validator: repo.sensitive-files, config: {categories: [], gitignore: [".env", "*.sql", "*.dump", "*.db", "*.xlsx"]}, required: true}
+  guides: [KB-SECRETS]
+  sources:
+    - {framework: CWE, reference: CWE-538, url: "https://cwe.mitre.org/data/definitions/538.html"}
+  tags: [secrets, repository, gitignore]
+
+- public_id: SEC-SECRET-002
+  category: security.secrets
+  name: No secrets anywhere in git history
+  severity: high
+  priority: 97
+  short_directive: Scan the full commit history, not just current files, for credentials. Rotate every secret found, because deleting it in a later commit does not remove it from history; rewrite history only after rotating, and record the rotation as an exception for the old commit.
+  rationale: Every clone carries the full history, so a secret deleted from the current files is still readable.
+  enforcement: {mode: block, mandatory: true, waivable: true}
+  checks:
+    - {validator: gitleaks.history, config: {max_commits: 10000}, required: true}
+  guides: [KB-SECRETS]
+  sources:
+    - {framework: OWASP Cheat Sheet Series, reference: Secrets_Management_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: CWE-798, url: "https://cwe.mitre.org/data/definitions/798.html"}
+  tags: [secrets, git-history, supply-chain]
+
+- public_id: SEC-NET-001
+  category: security.configuration
+  name: Internal services are not published
+  severity: high
+  priority: 90
+  short_directive: Do not publish database, cache, queue or other internal service ports (and internal gateways) on public interfaces. Keep them on the internal container network or bind them to 127.0.0.1, send all external traffic through the HTTPS reverse proxy, and close direct app ports at the host firewall.
+  rationale: A published database or internal gateway port is reachable by the whole internet; Docker's port publishing also bypasses many host firewalls.
+  enforcement: {mode: block, mandatory: true, waivable: true}
+  checks:
+    - {validator: compose.ports, config: {extra_internal_ports: [], proxy_bypass: true}, required: true}
+  guides: [KB-SECURE-CONFIG]
+  sources:
+    - {framework: OWASP Cheat Sheet Series, reference: Docker_Security_Cheat_Sheet, url: "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html", license: CC-BY-SA-4.0}
+    - {framework: CWE, reference: CWE-668, url: "https://cwe.mitre.org/data/definitions/668.html"}
+  technologies: [docker, docker-compose]
+  tags: [network, docker, deployment]
+
+- public_id: SEC-BACKUP-001
+  category: security.data_protection
+  name: Encrypted backups, no stray dumps
+  severity: high
+  priority: 80
+  short_directive: Encrypt database backups at rest and in transit, keep them only in access-controlled storage with a defined retention period, test restores, and delete unencrypted dumps and local SQLite copies of production data from developer machines and shared disks.
+  rationale: Forgotten dumps on laptops and shared drives are among the most common sources of large data breaches.
+  applies_when: {any: [{field: project.database, operator: exists}, {field: project.handles_pii, operator: eq, value: true}]}
+  enforcement: {mode: review, mandatory: true, waivable: true}
+  guides: [KB-DATA-PROTECTION]
+  sources:
+    - {framework: CWE, reference: "CWE-530, CWE-311", url: "https://cwe.mitre.org/data/definitions/530.html"}
+  tags: [backups, encryption, data-protection]

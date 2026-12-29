@@ -16,3 +16,12 @@ Validate URL schemes before placing user data in `href`/`src`; reject `javascrip
 ## Defence in depth
 Send a Content-Security-Policy without `unsafe-inline` scripts. CSP reduces impact but does not replace
 correct encoding.
+
+## Stored text and links (SEC-XSS-002)
+Names, categories and comments, including bulk-uploaded ones, are text. Keep auto-escaping on, never wrap them
+in `Markup()` or `mark_safe()`, do not auto-link them, and accept a user link only after checking that its
+scheme is `http` or `https`.
+
+## Spreadsheet formulas in exports (SEC-CSV-001)
+A cell starting with `=`, `+`, `-`, `@`, tab or carriage return is a formula to Excel. Prefix such text cells with
+`'` in every CSV or Excel export and leave real numbers untouched, so an exported `=HYPERLINK(...)` shows as text.

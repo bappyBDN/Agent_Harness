@@ -15,6 +15,8 @@ import subprocess
 import sys
 import tempfile
 import time
+
+import yaml
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -24,7 +26,7 @@ from uesh_core.canonical import sha256_bytes
 from uesh_core.conditions import glob_match
 from uesh_core.gate import CheckResult, CheckStatus, Finding, check_key
 from uesh_core.schema import CheckBinding
-from uesh_core.validators_catalog import CATALOG
+from uesh_core.validators_catalog import CATALOG, GITIGNORE_PROBES
 
 from .config import HarnessConfig
 
@@ -155,13 +157,14 @@ class Scope:
     files: list[str]  # repository-relative POSIX paths
     mode: str  # "changed" | "full"
     skipped: list[str] = field(default_factory=list)
+    oversized: list[str] = field(default_factory=list)  # too large to scan, but their names are still checked
 
     def matching(self, exts: tuple[str, ...]) -> list[str]:
         return [f for f in self.files if f.lower().endswith(exts)]
 
 
 def build_scope(root: Path, cfg: HarnessConfig, paths: list[str], mode: str) -> Scope:
-    files, skipped = [], []
+    files, skipped, oversized = [], [], []
     for rel in sorted(set(paths)):
         if any(glob_match(rel, pat) for pat in cfg.scan.exclude):
             continue
@@ -170,9 +173,10 @@ def build_scope(root: Path, cfg: HarnessConfig, paths: list[str], mode: str) -> 
             continue
         if p.stat().st_size > cfg.scan.max_file_bytes:
             skipped.append(f"{rel} (larger than {cfg.scan.max_file_bytes} bytes)")
+            oversized.append(rel)
             continue
         files.append(rel)
-    return Scope(root, files, mode, skipped)
+    return Scope(root, files, mode, skipped, oversized)
 
 
 class Stage:
@@ -648,6 +652,297 @@ def run_npm_audit(cfg: HarnessConfig, scope: Scope, omit_dev: bool = False) -> R
     return RawRun(CheckStatus.PASS, version, message, duration, [], len(audits))
 
 
+# --------------------------------------------------------------------------- git history secrets
+
+
+def _git_cmd(root: Path, *args: str, timeout: int = 60) -> Proc:
+    git = shutil.which("git")
+    if git is None:
+        return Proc(None, "", "", 0, "git not installed")
+    # fsmonitor would let a repository's own config run a program; quotepath keeps names readable
+    return run([git, "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", *args], root, timeout)
+
+
+def _is_git_repo(root: Path) -> bool:
+    p = _git_cmd(root, "rev-parse", "--is-inside-work-tree")
+    return p.error is None and p.returncode == 0 and p.stdout.strip() == "true"
+
+
+def run_gitleaks_history(cfg: HarnessConfig, scope: Scope, max_commits: int) -> RawRun:
+    if not scope.mode.startswith("full"):
+        return RawRun(CheckStatus.NO_TARGETS, None, "git history is scanned by `harness check --all`; this run "
+                      "checks changed files only", 0, [], 0)
+    if not _is_git_repo(scope.root):
+        return RawRun(CheckStatus.NO_TARGETS, None, "not a git repository: no history to scan", 0, [], 0)
+    head = _git_cmd(scope.root, "rev-parse", "--verify", "--quiet", "HEAD")
+    if head.returncode != 0:
+        return RawRun(CheckStatus.NO_TARGETS, None, "no commits yet: no history to scan", 0, [], 0)
+    path, version, early = _prepare(cfg, "gitleaks", scope.root)
+    if early:
+        return early
+    work = Path(tempfile.mkdtemp(prefix="uesh-history-"))
+    report = work / "report.json"
+    try:
+        # the project's own .gitleaks.toml / .gitleaksignore could switch rules off: use the defaults, no ignores
+        config = work / "gitleaks.toml"
+        config.write_text("[extend]\nuseDefault = true\n", encoding="utf-8")
+        (work / "noignore").mkdir()
+        p = run([path, "git", str(scope.root), "--config", str(config), "--report-format", "json",
+                 "--report-path", str(report), "--redact", "--no-banner", "--exit-code", "0", "--log-level", "error",
+                 "--ignore-gitleaks-allow", "--gitleaks-ignore-path", str(work / "noignore"),
+                 "--log-opts", f"--full-history --all --max-count={max_commits}"], scope.root,
+                cfg.scan.timeout_seconds)
+        if p.error or p.returncode != 0 or not report.exists():
+            return RawRun(CheckStatus.CHECK_ERROR, version, p.error or f"gitleaks exited {p.returncode}: "
+                          f"{p.stderr.strip()[:200]}", p.duration_ms, [], 0)
+        data = json.loads(report.read_text(encoding="utf-8") or "[]")
+        findings = [Finding("gitleaks.history", str(item.get("RuleID", "secret")),
+                            f"{item.get('Description', 'Potential secret')} in commit "
+                            f"{str(item.get('Commit', ''))[:12]} (value redacted). Rotate it: it stays readable in "
+                            "every clone of the history.",
+                            path=str(item.get("File", "")).replace("\\", "/") or None, line=item.get("StartLine"),
+                            tool_severity="high", confidence="pattern_match")
+                    for item in data]
+        commits = _git_cmd(scope.root, "rev-list", "--all", "--count")
+        counted = commits.stdout.strip() if commits.returncode == 0 else "?"
+        return RawRun(CheckStatus.FAIL if findings else CheckStatus.PASS, version,
+                      f"{len(findings)} potential secret(s) in history ({counted} commit(s) on all refs, newest "
+                      f"{max_commits} scanned)", p.duration_ms, findings, 0)
+    except (json.JSONDecodeError, OSError) as exc:
+        return RawRun(CheckStatus.CHECK_ERROR, version, f"unparsable gitleaks report: {exc}", 0, [], 0)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+# --------------------------------------------------------------------------- sensitive files
+
+
+_TEMPLATE_WORD = re.compile(r"(?i)(^|[._-])(example|sample|template|dist|defaults?)([._-]|$)")
+_KEY_EXT = (".pem", ".key")
+_KEYSTORE_EXT = (".p12", ".pfx", ".jks", ".keystore", ".ppk")
+_SSH_KEYS = {"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"}
+_SHEET_EXT = (".xlsx", ".xls", ".xlsm", ".xlsb", ".ods")
+_DUMP_MARKERS = (b"-- PostgreSQL database dump", b"-- MySQL dump", b"-- MariaDB dump", b"-- Dump completed")
+_DUMP_NAME = re.compile(r"(?i)(dump|backup|bak|export)")
+_COMPRESSED_DUMP = re.compile(r"(?i)\.(sql|dump)\.(gz|bz2|xz|zip|zst|7z)$")
+
+
+def _head(path: Path, size: int = 65536) -> bytes:
+    try:
+        with path.open("rb") as fh:
+            return fh.read(size)
+    except OSError:
+        return b""
+
+
+def sensitive_kind(rel: str, head: bytes) -> tuple[str, str] | None:
+    """(category, description) when a committable file is a secret, key, database or data export."""
+    name = rel.rsplit("/", 1)[-1]
+    low = name.lower()
+    if low == ".env" or low.startswith(".env.") or (low.endswith(".env") and len(low) > 4):
+        rest = low[4:] if low.startswith(".env") else low[:-4]
+        if not _TEMPLATE_WORD.search(rest):
+            return "env", "environment file (usually holds credentials)"
+    if low.endswith(_KEY_EXT) and b"PRIVATE KEY" in head:
+        return "private-key", "private key"
+    if low.endswith(_KEYSTORE_EXT) or low in _SSH_KEYS:
+        return "private-key", "key store or SSH private key"
+    if head.startswith(b"SQLite format 3\x00"):
+        return "database", "SQLite database file"
+    if head.startswith(b"PGDMP"):
+        return "database", "PostgreSQL dump (custom format)"
+    if low.endswith((".sqlite", ".sqlite3", ".dump")) or _COMPRESSED_DUMP.search(low):
+        return "database", "database file or dump"
+    if low.endswith((".sql", ".bak")) and (any(m in head for m in _DUMP_MARKERS) or head.startswith(b"TAPE")
+                                           or (low.endswith(".sql") and _DUMP_NAME.search(low))):
+        return "database", "database dump"
+    if low.endswith(_SHEET_EXT):
+        return "spreadsheet", "spreadsheet (data exports often hold personal or financial data)"
+    return None
+
+
+def run_sensitive_files(cfg: HarnessConfig, scope: Scope, categories: list[str], gitignore: list[str]) -> RawRun:
+    start = time.monotonic()
+    findings: list[Finding] = []
+    notes: list[str] = []
+    incomplete: CheckStatus | None = None
+    checked = 0
+    if categories:
+        wanted = set(categories)
+        for rel in sorted(set(scope.files) | set(scope.oversized)):
+            checked += 1
+            hit = sensitive_kind(rel, _head(scope.root / rel))
+            if hit and hit[0] in wanted:
+                findings.append(Finding("repo.sensitive-files", hit[0],
+                                        f"{hit[1]} can be committed: remove it from the repository (git rm "
+                                        "--cached), add its pattern to .gitignore and rotate anything it exposed",
+                                        path=rel, tool_severity="high", confidence="pattern_match"))
+        notes.append(f"{checked} committable file(s) checked")
+    if gitignore:
+        if not _is_git_repo(scope.root):
+            incomplete = CheckStatus.NOT_RUN
+            notes.append("not a git repository: .gitignore not checked")
+        else:
+            work = Path(tempfile.mkdtemp(prefix="uesh-ignore-"))
+            try:
+                empty = work / "excludes"
+                empty.write_text("", encoding="utf-8")  # a developer's global excludes must not count
+                probes = {GITIGNORE_PROBES[g]: g for g in gitignore}
+                p = _git_cmd(scope.root, "-c", f"core.excludesFile={empty.as_posix()}", "check-ignore",
+                             "--no-index", "--", *probes)
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
+            if p.error or p.returncode not in (0, 1):
+                incomplete = CheckStatus.CHECK_ERROR
+                notes.append(f"git check-ignore failed: {(p.error or p.stderr.strip())[:200]}")
+            else:
+                ignored = {line.strip() for line in p.stdout.splitlines() if line.strip()}
+                missing = [pattern for probe, pattern in probes.items() if probe not in ignored]
+                for pattern in missing:
+                    findings.append(Finding("repo.sensitive-files", "gitignore-missing",
+                                            f".gitignore does not ignore {pattern}: add it so such files cannot be "
+                                            "committed by accident", path=".gitignore", tool_severity="medium",
+                                            confidence="confirmed_by_tool"))
+                notes.append(f".gitignore covers {len(probes) - len(missing)}/{len(probes)} required pattern(s)")
+    duration = int((time.monotonic() - start) * 1000)
+    message = f"{len(findings)} finding(s); " + "; ".join(notes)
+    if findings:
+        return RawRun(CheckStatus.FAIL, None, message, duration, findings, checked, incomplete=incomplete)
+    if incomplete:
+        return RawRun(incomplete, None, message, duration, [], checked)
+    return RawRun(CheckStatus.PASS, None, message, duration, [], checked)
+
+
+# --------------------------------------------------------------------------- docker compose ports
+
+
+_COMPOSE_FILE = re.compile(r"(?i)^(docker-)?compose([.-][\w.-]+)?\.ya?ml$")
+INTERNAL_PORTS = {
+    5432: "PostgreSQL", 3306: "MySQL/MariaDB", 1433: "SQL Server", 1521: "Oracle", 27017: "MongoDB",
+    6379: "Redis", 11211: "Memcached", 9200: "Elasticsearch", 9300: "Elasticsearch", 5672: "RabbitMQ",
+    15672: "RabbitMQ management", 9092: "Kafka", 2181: "ZooKeeper", 8086: "InfluxDB", 5984: "CouchDB",
+    7687: "Neo4j", 26257: "CockroachDB", 9042: "Cassandra", 2379: "etcd", 4222: "NATS", 8500: "Consul",
+}
+_PROXY_HINT = re.compile(r"(?i)(nginx|caddy|traefik|haproxy|envoy|httpd)")
+_LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::?-([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _expand(text: str) -> str:
+    """Replace ${VAR:-default} with its default and other variables with a marker."""
+    return _VAR.sub(lambda m: m.group(2) if m.group(2) is not None else "VAR", text)
+
+
+def _port_range(text: str) -> tuple[int, int] | None:
+    text = text.strip().split("/", 1)[0]
+    lo, _, hi = text.partition("-")
+    if lo.isdigit() and (not hi or hi.isdigit()):
+        return int(lo), int(hi or lo)
+    return None
+
+
+def parse_port(entry: Any) -> tuple[str | None, str | None, str]:
+    """(host_ip, container_port_text, shown) for a compose `ports` entry (short or long syntax)."""
+    if isinstance(entry, dict):
+        target = entry.get("target")
+        host_ip = entry.get("host_ip")
+        return (_expand(str(host_ip)) if host_ip is not None else None,
+                _expand(str(target)) if target is not None else None, json.dumps(entry, sort_keys=True))
+    shown = str(entry)
+    text = _expand(shown).strip()
+    host_ip = None
+    if text.startswith("["):
+        end = text.find("]")
+        host_ip, text = text[1:end], text[end + 2:]
+    else:
+        parts = text.split(":")
+        if len(parts) >= 3:
+            host_ip, text = ":".join(parts[:-2]), ":".join(parts[-2:])
+    container = text.rsplit(":", 1)[-1]
+    return host_ip, container, shown
+
+
+def _node_value(node: Any) -> Any:
+    if isinstance(node, yaml.ScalarNode):
+        return node.value
+    if isinstance(node, yaml.MappingNode):
+        return {str(_node_value(k)): _node_value(v) for k, v in node.value if isinstance(k, yaml.ScalarNode)}
+    if isinstance(node, yaml.SequenceNode):
+        return [_node_value(v) for v in node.value]
+    return None
+
+
+def _mapping_get(node: Any, key: str) -> Any:
+    if isinstance(node, yaml.MappingNode):
+        for k, v in node.value:
+            if isinstance(k, yaml.ScalarNode) and k.value == key:
+                return v
+    return None
+
+
+def compose_findings(rel: str, text: str, internal: dict[int, str], proxy_bypass: bool) -> list[Finding]:
+    root = yaml.compose(text, Loader=yaml.SafeLoader)  # nodes keep line numbers; nothing is constructed
+    services = _mapping_get(root, "services")
+    if not isinstance(services, yaml.MappingNode):
+        return []
+    entries: list[tuple[str, bool, Any, int]] = []  # (service, is_proxy, port node value, line)
+    for key, svc in services.value:
+        if not isinstance(key, yaml.ScalarNode):
+            continue
+        image = _mapping_get(svc, "image")
+        label = f"{key.value} {image.value if isinstance(image, yaml.ScalarNode) else ''}"
+        is_proxy = bool(_PROXY_HINT.search(label))
+        ports = _mapping_get(svc, "ports")
+        if isinstance(ports, yaml.SequenceNode):
+            for item in ports.value:
+                entries.append((key.value, is_proxy, _node_value(item), item.start_mark.line + 1))
+    has_proxy = any(proxy for _, proxy, _, _ in entries)
+    findings = []
+    for service, is_proxy, value, line in entries:
+        host_ip, container, shown = parse_port(value)
+        if host_ip is not None and host_ip.strip("[]") in _LOOPBACK:
+            continue
+        where = "on every host interface" if not host_ip else f"on {host_ip}"
+        span = _port_range(container or "")
+        hits = sorted({name for port, name in internal.items() if span and span[0] <= port <= span[1]})
+        if hits:
+            findings.append(Finding("compose.ports", "internal-port-published",
+                                    f"service `{service}` publishes its {', '.join(hits)} port {where} ({shown}): "
+                                    "remove the ports entry and use the compose network, or bind it to 127.0.0.1",
+                                    path=rel, line=line, tool_severity="high", confidence="confirmed_by_tool"))
+        elif proxy_bypass and has_proxy and not is_proxy:
+            findings.append(Finding("compose.ports", "proxy-bypass",
+                                    f"service `{service}` publishes port {container or '?'} {where} ({shown}) next to "
+                                    "a reverse proxy: route traffic through the proxy and drop the ports entry, or "
+                                    "bind it to 127.0.0.1", path=rel, line=line, tool_severity="medium",
+                                    confidence="confirmed_by_tool"))
+    return findings
+
+
+def run_compose_ports(cfg: HarnessConfig, scope: Scope, extra_internal: list[int], proxy_bypass: bool) -> RawRun:
+    targets = [f for f in scope.files if _COMPOSE_FILE.match(f.rsplit("/", 1)[-1])]
+    if not targets:
+        return RawRun(CheckStatus.NO_TARGETS, None, "no docker compose files in scope", 0, [], 0)
+    start = time.monotonic()
+    internal = {**INTERNAL_PORTS, **{p: f"port {p}" for p in extra_internal if p not in INTERNAL_PORTS}}
+    findings: list[Finding] = []
+    errors: list[str] = []
+    for rel in targets:
+        try:
+            text = (scope.root / rel).read_text(encoding="utf-8")
+            findings.extend(compose_findings(rel, text, internal, proxy_bypass))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError, RecursionError) as exc:
+            errors.append(f"{rel}: {str(exc).splitlines()[0][:150]}")
+    duration = int((time.monotonic() - start) * 1000)
+    message = f"{len(findings)} finding(s) in {len(targets)} compose file(s)"
+    if errors:
+        message += "; unreadable: " + "; ".join(errors)
+    incomplete = CheckStatus.CHECK_ERROR if errors else None
+    if findings:
+        return RawRun(CheckStatus.FAIL, None, message, duration, findings, len(targets), incomplete=incomplete)
+    return RawRun(incomplete or CheckStatus.PASS, None, message, duration, [], len(targets))
+
+
 # --------------------------------------------------------------------------- orchestration
 
 
@@ -697,6 +992,29 @@ def execute_checks(cfg: HarnessConfig, root: Path, scope: Scope, bindings: list[
             floor = NPM_RANK[b.config.get("min_severity", "low")]
             findings = [f for f in base.findings if f.tool_rule_id == "missing-lockfile"
                         or NPM_RANK.get(f.tool_severity, NPM_RANK["critical"]) >= floor]
+        elif b.validator == "gitleaks.history":
+            max_commits = int(b.config.get("max_commits", 10000))
+            run_key = f"gitleaks-history:{max_commits}"
+            if run_key not in raw:
+                raw[run_key] = run_gitleaks_history(cfg, scope, max_commits)
+            base = raw[run_key]
+            findings = base.findings
+        elif b.validator == "repo.sensitive-files":
+            categories = list(b.config.get("categories") or [])
+            gitignore = list(b.config.get("gitignore") or [])
+            run_key = f"sensitive-files:{','.join(categories)}:{','.join(gitignore)}"
+            if run_key not in raw:
+                raw[run_key] = run_sensitive_files(cfg, scope, categories, gitignore)
+            base = raw[run_key]
+            findings = base.findings
+        elif b.validator == "compose.ports":
+            extra = [int(p) for p in b.config.get("extra_internal_ports") or []]
+            proxy_bypass = bool(b.config.get("proxy_bypass", True))
+            run_key = f"compose-ports:{extra}:{proxy_bypass}"
+            if run_key not in raw:
+                raw[run_key] = run_compose_ports(cfg, scope, extra, proxy_bypass)
+            base = raw[run_key]
+            findings = base.findings
         elif b.validator == "pytest.suite":
             run_key = f"pytest:{b.config['suite_id']}"
             if run_key not in raw:

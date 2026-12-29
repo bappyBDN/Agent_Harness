@@ -117,7 +117,7 @@ def _approve_everything(reviewer):
                              json={"decision": "approved", "content_hash": v["content_hash"], "note": "seed review"}))
 
 
-SEED_COUNTS = {"rules": 69, "packs": 9, "agents": 5, "guides": 13}
+SEED_COUNTS = {"rules": 91, "packs": 9, "agents": 5, "guides": 14}
 
 
 def approve_packs_and_agents(author, reviewer):
@@ -280,7 +280,13 @@ def test_admin_to_local_check_vertical_slice(login, settings, tmp_path):
     secret_finding = next(f for f in report["findings"] if f["rule_id"] == "SEC-SECRET-001")
     assert secret_finding["location"]["path"] == "app/settings.py"
     assert token not in r.stdout  # redacted
-    assert all(c["status"] != "NOT_RUN" for c in report["checks"] if c["validator"] != "manual.review")
+    # every scanner ran; only the optional project test suites this sample does not declare are NOT_RUN (and the
+    # rules bound to them are reported unverified, never passed)
+    not_run = [c for c in report["checks"] if c["status"] == "NOT_RUN" and c["validator"] != "manual.review"]
+    assert not_run and all(c["validator"] == "pytest.suite" and "is not declared" in c["message"]
+                           for c in not_run), not_run
+    unverified = {o["rule_id"] for o in report["rule_outcomes"] if o.get("display_status") == "UNVERIFIED"}
+    assert {"SEC-AUTHZ-003", "SEC-BIZ-001"} <= unverified, unverified
 
     # ---- 5. remediation -> PASS for the evaluated scope
     (proj / "app" / "settings.py").write_text('import os\n\nGITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")\n')
@@ -297,6 +303,8 @@ def test_admin_to_local_check_vertical_slice(login, settings, tmp_path):
         "    customer_id = mapped_column(ForeignKey(\"customers.id\", ondelete=\"RESTRICT\"))\n\n\n"
         "def import_orders(session, rows):\n    for row in rows:\n        session.add(row)\n    session.commit()\n")
     (proj / "app" / "routes.py").write_text("@router.get(\"/orders\")\ndef list_orders(db):\n    return []\n")
+    gitignore = proj / ".gitignore"  # SEC-REPO-002: local credentials, dumps and exports cannot be committed
+    gitignore.write_text((gitignore.read_text() if gitignore.exists() else "") + ".env\n*.sql\n*.dump\n*.db\n*.xlsx\n")
     r = _harness(proj, "check")
     assert r.returncode == 0, r.stdout[-3000:] + r.stderr
     assert "GATE: PASS" in r.stdout, [ln for ln in r.stdout.splitlines() if "WARN" in ln or "GATE" in ln]

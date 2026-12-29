@@ -66,7 +66,7 @@ stays quiet.
   through cookie and CSRF enforcement, review of all seed content, a candidate, the release manager being refused
   approval, the reviewer's approval and publication, to the dashboard and audit chain verification.
 - Docker Compose: `scripts/smoke_panel.py` (owner mode) passed through the nginx proxy against the containerised API,
-  worker and PostgreSQL 17: owner bootstrap, new reviewer and release manager, approval of 13 guides, 68 rules,
+  worker and PostgreSQL 17: owner bootstrap, new reviewer and release manager, approval of 14 guides, 90 rules,
   9 packs and 5 agents, signed publication, and the agents' rule coverage. CI repeats this on every push.
 - **Not done:** a browser-driven UI test. The browser automation available here could not reach the local server, so
   no screen was clicked through or screenshotted. A Playwright suite is the next item in the roadmap.

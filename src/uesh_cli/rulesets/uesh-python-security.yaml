@@ -317,3 +317,284 @@ rules:
     - metavariable-regex:
         metavariable: $X
         regex: (?i)^(password|passwd|pwd|new_password|secret|client_secret|token|access_token|refresh_token|id_token|api_key|apikey|private_key|card_number|cvv|cvc|ssn)$
+
+  # ---------------------------------------------------------------- authentication and authorisation
+  - id: uesh.python.plaintext-password-field
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A field or attribute named for a plain-text or decrypted password is stored (SEC-CRYPTO-003). Keep only an
+      Argon2id/bcrypt hash; nobody, admins included, should be able to read a user's password.
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-inside: |
+                  class $C(...):
+                    ...
+              - pattern-either:
+                  - pattern: $NAME = $V
+                  - pattern: "$NAME: $T = $V"
+                  - pattern: "$NAME: $T"
+          - pattern: $O.$NAME = $V
+          - pattern: setattr($O, "$NAME", $V)
+          - pattern: '{..., "$NAME": $V, ...}'
+          - pattern: Column("$NAME", ...)
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: (?i)^(password_?(plain|plaintext|clear|cleartext|text|decrypted|unhashed|original)|(plain|plaintext|clear|cleartext|decrypted|unhashed)_?password|pass_?plain)$
+
+  - id: uesh.python.password-copied-from-request
+    languages: [python]
+    severity: ERROR
+    message: >-
+      The password from the request is copied into a model unhashed (SEC-CRYPTO-003). Hash it first
+      (e.g. user.password_hash = hasher.hash(body.password)) or use the framework helper (set_password,
+      create_user).
+    pattern-either:
+      - pattern: $O.password = $B.password
+      - pattern: $O.password = request.$SRC[...]
+      - pattern: $O.password = request.$SRC.get(...)
+      - patterns:
+          - pattern: $MODEL(..., password=$B.password, ...)
+          - metavariable-regex:
+              metavariable: $MODEL
+              regex: ^[A-Z]\w*$
+      - patterns:
+          - pattern: $MODEL(..., password=request.$SRC[...], ...)
+          - metavariable-regex:
+              metavariable: $MODEL
+              regex: ^[A-Z]\w*$
+
+  - id: uesh.python.short-password-min-length
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Passwords may be shorter than 12 characters (SEC-AUTHN-002). Require at least 12 and check new passwords
+      against a list of common and breached passwords. (Login forms that only require a non-empty password are
+      not flagged.)
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: "$NAME: $T = Field(..., min_length=$N, ...)"
+              - pattern: "$NAME: constr(..., min_length=$N, ...)"
+              - pattern: "$NAME: Annotated[$T, Field(..., min_length=$N, ...)]"
+              - pattern: "$NAME: Annotated[$T, StringConstraints(..., min_length=$N, ...)]"
+              - pattern: $NAME = $FORM(..., validators=[..., Length(..., min=$N, ...), ...], ...)
+              - pattern: len($NAME) < $N
+              - pattern: len($NAME) <= $N
+              - pattern: len($NAME) >= $N
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: (?i)^\w*passw(or)?d\w*$
+          - metavariable-comparison:
+              metavariable: $N
+              comparison: $N > 1 and $N < 12
+          # in a class or function that is not a login / sign-in context (those only check a password was entered)
+          - pattern-either:
+              - patterns:
+                  - pattern-inside: |
+                      class $CTX(...):
+                        ...
+                  - metavariable-regex:
+                      metavariable: $CTX
+                      regex: ^(?!.*(?i:login|log_in|signin|sign_in|logon|authenticat|credential)).*$
+              - patterns:
+                  - pattern-inside: |
+                      def $CTX(...):
+                        ...
+                  - pattern-not-inside: |
+                      class $OUTER(...):
+                        ...
+                  - metavariable-regex:
+                      metavariable: $CTX
+                      regex: ^(?!.*(?i:login|log_in|signin|sign_in|logon|authenticat|credential)).*$
+      - patterns:
+          - pattern: '{..., "OPTIONS": {..., "min_length": $N, ...}, ...}'
+          - pattern-inside: '{..., "NAME": "=~/MinimumLengthValidator/", ...}'
+          - metavariable-comparison:
+              metavariable: $N
+              comparison: $N < 12
+      - patterns:
+          - pattern: '{"NAME": "=~/MinimumLengthValidator$/"}'
+
+  - id: uesh.python.fail-open-permissions
+    languages: [python]
+    severity: ERROR
+    message: >-
+      An empty or missing permission set grants access (SEC-AUTHZ-002). Fail closed: no assigned roles or pages
+      means no access, and access needs an explicit grant.
+    patterns:
+      - pattern-either:
+          - pattern: |
+              if not $P:
+                  return True
+          - pattern: |
+              if $P is None:
+                  return True
+          - pattern: |
+              if len($P) == 0:
+                  return True
+          - patterns:
+              - pattern: |
+                  if not $P:
+                      return $ALL
+              - metavariable-regex:
+                  metavariable: $ALL
+                  regex: (?i)^(all_\w+|\w+_all|full_access|everything|"\*"|'\*'|\["\*"\])$
+          - pattern: $P.get($KEY, True)
+      - metavariable-regex:
+          metavariable: $P
+          regex: (?i)^(?!.*(required|needed|requested|wanted|missing|denied|blocked)).*(perm|role|grant|privilege|acl|pages|modules|scopes).*$
+
+  # ---------------------------------------------------------------- browser and templates
+  - id: uesh.python.csrf-disabled
+    languages: [python]
+    severity: WARNING
+    message: >-
+      CSRF protection is switched off for a view or the whole app (SEC-CSRF-001). Keep it on for every
+      cookie-authenticated state change; exempt only endpoints that authenticate each request another way
+      (for example a signed webhook), and record why.
+    pattern-either:
+      - pattern: |
+          @csrf_exempt
+          def $F(...): ...
+      - pattern: |
+          @$CSRF.exempt
+          def $F(...): ...
+      - pattern: WTF_CSRF_ENABLED = False
+      - pattern: WTF_CSRF_CHECK_DEFAULT = False
+      - pattern: $APP.config["WTF_CSRF_ENABLED"] = False
+      - pattern: $APP.config["WTF_CSRF_CHECK_DEFAULT"] = False
+      - pattern: $APP.config.update(..., WTF_CSRF_ENABLED=False, ...)
+
+  - id: uesh.python.template-from-variable
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A template is compiled from a non-constant string (SEC-TPL-001). If any part of it comes from users or the
+      database this is server-side template injection, which runs code on the server. Render fixed template files
+      and pass user values only as context variables.
+    patterns:
+      - pattern-either:
+          - pattern: render_template_string($T, ...)
+          - pattern: flask.render_template_string($T, ...)
+          - pattern: jinja2.Template($T, ...)
+          - pattern: Template($T, ...).render(...)
+          - pattern: $ENV.from_string($T, ...)
+          - pattern: mako.template.Template($T, ...)
+      - pattern-not: render_template_string("...", ...)
+      - pattern-not: flask.render_template_string("...", ...)
+      - pattern-not: jinja2.Template("...", ...)
+      - pattern-not: Template("...", ...).render(...)
+      - pattern-not: $ENV.from_string("...", ...)
+      - pattern-not: mako.template.Template("...", ...)
+      - pattern-not: string.Template($T, ...)
+
+  - id: uesh.python.stored-format-template
+    languages: [python]
+    severity: WARNING
+    message: >-
+      A stored message template is filled with str.format (SEC-TPL-002). A malformed or hostile template raises
+      KeyError/ValueError (and can read object attributes through {x.__class__}). Validate placeholders against an
+      allowlist when the template is saved, render with string.Template.safe_substitute, and catch errors so one bad
+      template cannot stop the notification worker.
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: $T.format(**$CTX)
+              - pattern: $T.format_map($CTX)
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(?![A-Z0-9_.]+$)(\w+\.)*\w*(?i:template|tmpl|tpl|body|message|reminder|subject)\w*$
+
+  - id: uesh.python.markup-from-variable
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Non-constant text is marked as safe HTML (SEC-XSS-002), so stored names or comments render as live links and
+      scripts. Let the template engine escape it; if some markup is needed, sanitise with an allowlist first.
+    patterns:
+      - pattern-either:
+          - pattern: Markup($X)
+          - pattern: markupsafe.Markup($X)
+          - pattern: mark_safe($X)
+          - pattern: format_html("..." + $X, ...)
+      - pattern-not: Markup("...")
+      - pattern-not: markupsafe.Markup("...")
+      - pattern-not: mark_safe("...")
+
+  # ---------------------------------------------------------------- uploads and parsing
+  - id: uesh.python.archive-extract-unbounded
+    languages: [python]
+    severity: WARNING
+    message: >-
+      An archive is extracted without checking member sizes first (SEC-UPLOAD-002). A small zip can expand to
+      gigabytes (zip bomb) or write outside the target folder. Sum ZipInfo.file_size / TarInfo.size, enforce a
+      limit and a member count, reject absolute and ../ paths, then extract.
+    patterns:
+      - pattern-either:
+          - pattern: $Z.extractall(...)
+          - pattern: shutil.unpack_archive(...)
+      - pattern-not-inside: |
+          def $F(...):
+            ...
+            $I.file_size
+            ...
+      - pattern-not-inside: |
+          def $F(...):
+            ...
+            <... $Z.infolist() ...>
+            ...
+      - pattern-not-inside: |
+          def $F(...):
+            ...
+            <... $Z.getmembers() ...>
+            ...
+
+  - id: uesh.python.workbook-full-load
+    languages: [python]
+    severity: WARNING
+    message: >-
+      openpyxl loads the whole workbook into memory (SEC-UPLOAD-002). For uploaded files pass read_only=True, check
+      the file and sheet dimensions, and stop after a maximum number of rows.
+    patterns:
+      - pattern-either:
+          - pattern: openpyxl.load_workbook(...)
+          - pattern: load_workbook(...)
+      - pattern-not: openpyxl.load_workbook(..., read_only=True, ...)
+      - pattern-not: load_workbook(..., read_only=True, ...)
+
+  # ---------------------------------------------------------------- deployment configuration
+  - id: uesh.python.api-docs-default-on
+    languages: [python]
+    severity: WARNING
+    message: >-
+      FastAPI serves /docs, /redoc and /openapi.json by default (SEC-CONFIG-002). Set openapi_url (or docs_url and
+      redoc_url) explicitly, to None in production, so the full API map is not public.
+    patterns:
+      - pattern: FastAPI(...)
+      - pattern-not: FastAPI(..., openapi_url=$O, ...)
+      - pattern-not: FastAPI(..., docs_url=$D, ..., redoc_url=$R, ...)
+      - pattern-not: FastAPI(..., redoc_url=$R, ..., docs_url=$D, ...)
+
+  - id: uesh.python.secret-compare-not-constant-time
+    languages: [python]
+    severity: WARNING
+    message: >-
+      A secret, signature or shared proxy key is compared with == or != (SEC-PROXY-002). The comparison time leaks
+      how many leading characters match; use hmac.compare_digest.
+    patterns:
+      - pattern-either:
+          - pattern: $A == $B
+          - pattern: $A != $B
+          - pattern: $B == $A
+          - pattern: $B != $A
+      - metavariable-regex:
+          metavariable: $A
+          regex: (?i)^(?!.*(_id|_len|_length|_type|_name|_count|_header)$).*(secret|signature|api_?key|hmac|\.hexdigest\(|\.digest\(|proxy_?key|webhook_?key).*$
+      - pattern-not: $X == None
+      - pattern-not: $X != None
+      - pattern-not: $X == "..."
+      - pattern-not: $X != "..."
+      - pattern-not: '"..." == $X'
+      - pattern-not: '"..." != $X'

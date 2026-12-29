@@ -81,3 +81,18 @@ except Exception:
 Log logins, failures, lockouts, permission denials, role changes and admin actions with actor, action, target,
 time, source address and outcome. Send them to a store the application cannot rewrite, keep them long enough to
 investigate an incident, and alert on bursts of failures.
+
+## CSRF (SEC-CSRF-001)
+Cookie sessions need CSRF protection on every state-changing request: a synchroniser or double-submit token,
+or a strict check of `Origin` / `Sec-Fetch-Site`, together with `SameSite` cookies. Never disable it app-wide;
+exempt only endpoints that authenticate each request themselves (signed webhooks), and note why.
+
+## Decompression bombs (SEC-UPLOAD-002)
+Zip, docx and xlsx files are compressed. Before extracting or parsing one, add up the uncompressed member sizes
+(`ZipInfo.file_size`), cap the entry count, reject `../` and absolute names, and parse workbooks in read-only
+or streaming mode with a row limit.
+
+## The proxy hop (SEC-PROXY-002)
+If the backend trusts headers from the reverse proxy, make the proxy prove itself: a random shared secret of 32+
+characters from the secret store (or mTLS), compared with `hmac.compare_digest` / `crypto.timingSafeEqual`.
+Without it, any container on the same host can call the backend and claim any client IP.

@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 BUNDLED_SEMGREP_RULESETS = ("uesh-python-security", "uesh-js-security")
 
@@ -60,6 +60,49 @@ NPM_SEVERITIES = ("low", "moderate", "high", "critical")
 class NpmAuditConfig(_Strict):
     min_severity: Literal["low", "moderate", "high", "critical"] = "low"
     omit_dev: bool = False  # audit production dependencies only
+
+
+class GitleaksHistoryConfig(_Strict):
+    max_commits: int = Field(default=10000, ge=1, le=200000)  # newest commits on all refs, bounds the run time
+
+
+SENSITIVE_CATEGORIES = ("env", "private-key", "database", "spreadsheet")
+# Each entry is a pattern the project's .gitignore must cover, and the probe path asked of `git check-ignore`.
+GITIGNORE_PROBES = {
+    ".env": ".env", "*.env": "uesh-probe.env", "*.sql": "uesh-probe.sql", "*.dump": "uesh-probe.dump",
+    "*.db": "uesh-probe.db", "*.sqlite": "uesh-probe.sqlite", "*.sqlite3": "uesh-probe.sqlite3",
+    "*.xlsx": "uesh-probe.xlsx", "*.pem": "uesh-probe.pem", "*.key": "uesh-probe.key",
+}
+
+
+class SensitiveFilesConfig(_Strict):
+    # files that may be committed (tracked, or untracked and not ignored) are checked against these categories
+    categories: list[Literal["env", "private-key", "database", "spreadsheet"]] = Field(
+        default_factory=lambda: list(SENSITIVE_CATEGORIES), max_length=4)
+    # patterns the project's .gitignore must ignore
+    gitignore: list[Literal[".env", "*.env", "*.sql", "*.dump", "*.db", "*.sqlite", "*.sqlite3", "*.xlsx",
+                            "*.pem", "*.key"]] = Field(default_factory=list, max_length=10)
+
+    @model_validator(mode="after")
+    def _something(self) -> "SensitiveFilesConfig":
+        if not self.categories and not self.gitignore:
+            raise ValueError("choose at least one category or .gitignore pattern")
+        return self
+
+
+class ComposePortsConfig(_Strict):
+    # container ports treated as internal services in addition to the built-in list (databases, caches, brokers)
+    extra_internal_ports: list[int] = Field(default_factory=list, max_length=50)
+    # when a reverse proxy service (nginx, caddy, traefik, haproxy, envoy) exists, other services must not
+    # publish ports on public interfaces
+    proxy_bypass: bool = True
+
+    @field_validator("extra_internal_ports")
+    @classmethod
+    def _ports(cls, v: list[int]) -> list[int]:
+        if any(not 1 <= p <= 65535 for p in v):
+            raise ValueError("ports must be 1..65535")
+        return sorted(set(v))
 
 
 class PytestSuiteConfig(_Strict):
@@ -143,6 +186,32 @@ CATALOG: dict[str, ValidatorSpec] = {
             "A package.json without a committed lockfile is a finding; yarn.lock and pnpm-lock.yaml are reported "
             "as not audited. Offline runs are CHECK_ERROR.",
             NpmAuditConfig,
+        ),
+        ValidatorSpec(
+            "gitleaks.history", "Gitleaks git-history secret scan", "1", "gitleaks", "8.18.0", ("*",),
+            "Scans the commit history of every ref with Gitleaks' default rules (output redacted). Runs with "
+            "`harness check --all`; the project's .gitleaks.toml, .gitleaksignore and gitleaks:allow comments are "
+            "not used.",
+            "Only the history present in the checkout is scanned (a shallow CI clone has little), bounded by "
+            "max_commits. A secret found in history stays exposed until it is rotated, even after a rewrite.",
+            GitleaksHistoryConfig,
+        ),
+        ValidatorSpec(
+            "repo.sensitive-files", "Sensitive files in the repository", "1", None, None, ("*",),
+            "Flags committable files (tracked, or untracked and not ignored) that are environment files, private "
+            "keys, database files or dumps, or spreadsheets, by name and by file signature; optionally asks "
+            "`git check-ignore` whether .gitignore covers given patterns. Built into the harness.",
+            "Name and signature checks: a renamed or encrypted file is not recognised. Template files "
+            "(.env.example) are allowed. Global git excludes are ignored; .git/info/exclude still counts locally.",
+            SensitiveFilesConfig,
+        ),
+        ValidatorSpec(
+            "compose.ports", "Docker Compose published ports", "1", None, None, ("*",),
+            "Parses docker-compose / compose YAML files and flags database, cache and broker ports published on "
+            "non-loopback interfaces, and services that bypass the project's reverse proxy. Built into the harness.",
+            "Compose files only (not Kubernetes, Terraform or host firewalls). Ports from variables without a "
+            "default cannot be classified and are reported as published.",
+            ComposePortsConfig,
         ),
         ValidatorSpec(
             "pytest.suite", "Project test suite (pytest)", "1", "pytest", None, ("python",),

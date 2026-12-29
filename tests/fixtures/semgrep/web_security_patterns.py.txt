@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from flask import jsonify, redirect
 
-app = FastAPI()
+app = FastAPI()  # expect: uesh.python.api-docs-default-on
 
 
 def cookies(resp, token, settings):

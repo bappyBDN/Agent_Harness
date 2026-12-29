@@ -321,3 +321,201 @@ rules:
       - metavariable-regex:
           metavariable: $V
           regex: (?i).*(token|secret|password|nonce|otp|salt|reset|key|session).*
+
+  # ------------------------------------------------------------------ passwords and permissions
+  - id: uesh.js.plaintext-password-field
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      A field named for a plain-text or decrypted password is stored or returned (SEC-CRYPTO-003). Keep only an
+      Argon2id/bcrypt hash; nobody, admins included, should be able to read a user's password.
+    patterns:
+      - pattern-either:
+          - pattern: '{..., $NAME: $V, ...}'
+          - pattern: $O.$NAME = $V
+          - pattern: |
+              class $C { ... $NAME = $V; ... }
+          - pattern: |
+              class $C { ... $NAME: $T; ... }
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: (?i)^["']?(password_?(plain|plaintext|clear|cleartext|text|decrypted|unhashed|original)|(plain|plaintext|clear|cleartext|decrypted|unhashed)_?password|pass_?plain)["']?$
+      - focus-metavariable: $NAME
+
+  - id: uesh.js.short-password-min-length
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Passwords may be shorter than 12 characters (SEC-AUTHN-002). Require at least 12 and check new passwords
+      against a list of common and breached passwords.
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: '{..., $NAME: <... $S.min($N, ...) ...>, ...}'
+              - pattern: '{..., $NAME: {..., minlength: $N, ...}, ...}'
+              - pattern: '{..., $NAME: {..., minLength: $N, ...}, ...}'
+              - pattern: '{..., $NAME: {..., minlength: [$N, ...], ...}, ...}'
+              - pattern: $NAME.length < $N
+              - pattern: $NAME.length <= $N
+              - pattern: $NAME.length >= $N
+              - pattern: $X.$NAME.length < $N
+              - pattern: $X.$NAME.length >= $N
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: (?i)^["']?\w*passw(or)?d\w*["']?$
+          - metavariable-comparison:
+              metavariable: $N
+              comparison: $N > 1 and $N < 12
+          - focus-metavariable: $NAME
+
+  - id: uesh.js.fail-open-permissions
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      An empty or missing permission set grants access (SEC-AUTHZ-002). Fail closed: no assigned roles or pages
+      means no access, and access needs an explicit grant.
+    patterns:
+      - pattern-either:
+          - pattern: if (!$P) return true;
+          - pattern: if ($P == null) return true;
+          - pattern: if ($P === undefined) return true;
+          - pattern: if (!$P || $P.length === 0) return true;
+          - pattern: if ($P.length === 0) return true;
+          - pattern: if (!$P?.length) return true;
+          - pattern: if (!$P.length) return true;
+          - pattern: '$P ?? true'
+          - pattern: '$P[$K] ?? true'
+      - metavariable-regex:
+          metavariable: $P
+          regex: (?i)^(?!.*(required|needed|requested|wanted|missing|denied|blocked)).*(perm|role|grant|privilege|acl|pages|modules|scopes).*$
+
+  # ------------------------------------------------------------------ cookies and headers
+  - id: uesh.js.cookie-missing-flags
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Set every cookie with explicit httpOnly, secure and sameSite options, and never secure: false
+      (SEC-SESSION-001). Defaults differ between frameworks; stating them makes the choice reviewable.
+    pattern-either:
+      - pattern: $RES.cookie($NAME, $VALUE)
+      - patterns:
+          - pattern: '$RES.cookie($NAME, $VALUE, {...})'
+          - pattern-not: '$RES.cookie($NAME, $VALUE, {..., httpOnly: $A, ..., secure: $B, ..., sameSite: $C, ...})'
+          - pattern-not: '$RES.cookie($NAME, $VALUE, {..., httpOnly: $A, ..., sameSite: $C, ..., secure: $B, ...})'
+          - pattern-not: '$RES.cookie($NAME, $VALUE, {..., secure: $B, ..., httpOnly: $A, ..., sameSite: $C, ...})'
+          - pattern-not: '$RES.cookie($NAME, $VALUE, {..., secure: $B, ..., sameSite: $C, ..., httpOnly: $A, ...})'
+          - pattern-not: '$RES.cookie($NAME, $VALUE, {..., sameSite: $C, ..., httpOnly: $A, ..., secure: $B, ...})'
+          - pattern-not: '$RES.cookie($NAME, $VALUE, {..., sameSite: $C, ..., secure: $B, ..., httpOnly: $A, ...})'
+      - pattern: '$RES.cookie($NAME, $VALUE, {..., secure: false, ...})'
+
+  - id: uesh.js.helmet-protection-disabled
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      A helmet security header is switched off (SEC-HEADERS-001): CSP, HSTS, frame protection or nosniff. Configure
+      the header instead of disabling it.
+    pattern-either:
+      - pattern: 'helmet({..., contentSecurityPolicy: false, ...})'
+      - pattern: 'helmet({..., hsts: false, ...})'
+      - pattern: 'helmet({..., strictTransportSecurity: false, ...})'
+      - pattern: 'helmet({..., frameguard: false, ...})'
+      - pattern: 'helmet({..., xFrameOptions: false, ...})'
+      - pattern: 'helmet({..., noSniff: false, ...})'
+      - pattern: 'helmet({..., xContentTypeOptions: false, ...})'
+
+  # ------------------------------------------------------------------ templates
+  - id: uesh.js.template-from-variable
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      A template is compiled from a non-constant string (SEC-TPL-001). If any part of it comes from users or the
+      database this is server-side template injection. Compile fixed templates and pass user values as data.
+    patterns:
+      - pattern-either:
+          - pattern: $HB.compile($T, ...)
+          - pattern: _.template($T, ...)
+          - pattern: lodash.template($T, ...)
+          - pattern: ejs.render($T, ...)
+          - pattern: ejs.compile($T, ...)
+          - pattern: pug.render($T, ...)
+          - pattern: pug.compile($T, ...)
+          - pattern: nunjucks.renderString($T, ...)
+          - pattern: $ENV.renderString($T, ...)
+          - pattern: Mustache.render($T, ...)
+      - metavariable-regex:
+          metavariable: $HB
+          regex: ^(Handlebars|handlebars|hbs)$
+      - pattern-not: $F("...", ...)
+      - pattern-not: $O.$F("...", ...)
+      - pattern-not: $O.$F(`...`, ...)
+
+  # ------------------------------------------------------------------ uploads and parsing
+  - id: uesh.js.archive-extract-unbounded
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      An archive is extracted in one call without checking entry sizes (SEC-UPLOAD-002). A small zip can expand to
+      gigabytes (zip bomb) or write outside the target folder. Check each entry's uncompressed size and path, and
+      enforce total-size and entry-count limits.
+    pattern-either:
+      - pattern: $Z.extractAllTo(...)
+      - pattern: $Z.extractAllToAsync(...)
+      - pattern: unzipper.Extract(...)
+
+  - id: uesh.js.spreadsheet-unbounded
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      A spreadsheet is parsed without a row limit (SEC-UPLOAD-002). Pass sheetRows (and check the file size first)
+      so an uploaded workbook cannot exhaust memory.
+    patterns:
+      - pattern-either:
+          - pattern: XLSX.read(...)
+          - pattern: XLSX.readFile(...)
+          - pattern: xlsx.read(...)
+          - pattern: xlsx.readFile(...)
+      - pattern-not: 'XLSX.read($D, {..., sheetRows: $N, ...})'
+      - pattern-not: 'XLSX.readFile($D, {..., sheetRows: $N, ...})'
+      - pattern-not: 'xlsx.read($D, {..., sheetRows: $N, ...})'
+      - pattern-not: 'xlsx.readFile($D, {..., sheetRows: $N, ...})'
+
+  # ------------------------------------------------------------------ deployment configuration
+  - id: uesh.js.api-docs-unconditional
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Interactive API docs are served unconditionally (SEC-CONFIG-002). Mount them only outside production.
+    patterns:
+      - pattern-either:
+          - pattern: $APP.use($PATH, $SW.serve, ...)
+          - pattern: SwaggerModule.setup(...)
+      - pattern-not-inside: |
+          if ($COND) { ... }
+      - pattern-not-inside: |
+          if ($COND) $STMT;
+
+  - id: uesh.js.secret-compare-not-constant-time
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      A secret, signature or shared proxy key is compared with === or !== (SEC-PROXY-002). The comparison time leaks
+      how many leading characters match; use crypto.timingSafeEqual on equal-length buffers.
+    patterns:
+      - pattern-either:
+          - pattern: $A === $B
+          - pattern: $A !== $B
+          - pattern: $A == $B
+          - pattern: $A != $B
+          - pattern: $B === $A
+          - pattern: $B !== $A
+      - metavariable-regex:
+          metavariable: $A
+          regex: (?i)^(?!.*(Id|_id|Length|_len|Type|_type|Name|_name|Count|Header|_header)$).*(secret|signature|api_?key|hmac|digest|proxy_?key|webhook_?key).*$
+      - pattern-not: $X === undefined
+      - pattern-not: $X !== undefined
+      - pattern-not: $X === null
+      - pattern-not: $X !== null
+      - pattern-not: $X == null
+      - pattern-not: $X != null
+      - pattern-not: $X === "..."
+      - pattern-not: $X !== "..."

@@ -33,3 +33,9 @@ Use `ast.literal_eval`, `json.loads` or a small parser instead.
 ## Evidence and limits
 Semgrep (bundled UESH rules) and Bandit find common unsafe patterns. They do not prove a code path is
 safe; reviewers still check data flow for anything the patterns cannot see.
+
+## Templates (SEC-TPL-001, SEC-TPL-002)
+A template is code. `render_template_string(user_text)`, `Environment().from_string(db_text)` and
+`Handlebars.compile(req.body.tpl)` are server-side template injection. Ship templates with the code and pass
+user data as variables. For admin-editable message templates, validate placeholders against an allowlist when
+saving, render with `string.Template(...).safe_substitute(...)`, and catch errors per message.

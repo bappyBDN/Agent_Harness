@@ -4,6 +4,14 @@ var/
 .env.example
 .env.*
 *.pem
+*.key
+# databases, dumps and data exports never belong in git (SEC-REPO-001/002)
+*.sql
+*.dump
+*.db
+*.sqlite
+*.sqlite3
+*.xlsx
 .harness/
 # toolchains
 .venv/

@@ -24,6 +24,8 @@ RULESETS = REPO / "src" / "uesh_cli" / "rulesets"
     ("uesh-python-security", "web_security_patterns.py.txt", ".py"),
     ("uesh-js-security", "unsafe_patterns.jsx.txt", ".jsx"),
     ("uesh-js-security", "unsafe_patterns.ts.txt", ".ts"),
+    ("uesh-python-security", "checklist_patterns.py.txt", ".py"),
+    ("uesh-js-security", "checklist_patterns.ts.txt", ".ts"),
 ])
 def test_ruleset_matches_annotated_fixture(tmp_path, ruleset, fixture, suffix):
     src = REPO / "tests" / "fixtures" / "semgrep" / fixture

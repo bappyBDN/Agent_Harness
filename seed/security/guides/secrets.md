@@ -22,3 +22,13 @@ Pattern scanning has false positives and false negatives; a clean scan is not pr
 - Commit lockfiles (`requirements.lock`, `package-lock.json`, `poetry.lock`).
 - Install from the expected registry only; pin versions for tools used in CI.
 - Before adding a dependency, check maintenance activity, licence compatibility and provenance.
+
+## Keep sensitive files out of the repository (SEC-REPO-001, SEC-REPO-002)
+Environment files, private keys, SQLite files, dumps and spreadsheet exports do not belong in git. The harness
+flags them by name and file signature (`.env.example` and other templates are fine) and checks that
+`.gitignore` covers `.env`, `*.sql`, `*.dump`, `*.db` and `*.xlsx`. If one is committed: `git rm --cached`,
+add the pattern to `.gitignore`, and rotate whatever it contained.
+
+## History counts (SEC-SECRET-002)
+Deleting a secret in a new commit leaves it in every clone. `harness check --all` scans the whole history.
+Rotate each secret it finds first; rewriting history afterwards is optional clean-up, not the fix.
