@@ -13,7 +13,54 @@ from sqlalchemy import func, select
 from . import db
 from .config import get_settings
 
-app = typer.Typer(no_args_is_help=True, help="UESH control-plane administration")
+# pretty_exceptions_show_locals: Typer's default crash output prints every local variable, which includes database
+# connection parameters (the password) and secrets read from the environment. Never show them.
+app = typer.Typer(no_args_is_help=True, help="UESH control-plane administration", pretty_exceptions_show_locals=False)
+
+
+def describe_db_error(exc: BaseException, database_url: str) -> str:
+    """One short, credential-free line for a failed database connection (for logs such as Render's)."""
+    import re
+
+    from sqlalchemy.engine import make_url
+
+    try:
+        host = make_url(database_url).host or "?"
+    except Exception:  # an unparsable URL: never echo it
+        host = "?"
+    text = str(getattr(exc, "orig", None) or exc)
+    server = []
+    for m in re.finditer(r"ERROR:\s*([^\n]+)", text):
+        msg = m.group(1).strip()
+        if msg not in server:
+            server.append(msg)
+    if server:
+        reason = "the server refused the connection: " + " | ".join(server)
+    elif "password authentication failed" in text:
+        reason = "password authentication failed (check UESH_DATABASE_URL)"
+    elif "Network is unreachable" in text or "Connection refused" in text or "timeout" in text.lower():
+        reason = "the host cannot be reached (network, firewall, or the database is not running)"
+    else:
+        reason = type(exc).__name__
+    hint = ""
+    if "quota" in text.lower():
+        hint = (" Neon: the project has used up its plan's allowance; upgrade the plan or wait for the monthly "
+                "reset (Neon console > Billing), then redeploy.")
+    line = f"UESH: cannot connect to the database at {host}: {reason}.{hint}"
+    return re.sub(r"(?i)(password=|npg_)\S+", r"\1***", line)
+
+
+def main() -> None:
+    """Entry point: database connection errors become one clear line and exit code 1, never a traceback."""
+    from sqlalchemy.exc import DBAPIError
+
+    try:
+        app()
+    except DBAPIError as exc:
+        if exc.connection_invalidated or "connection" in str(exc).lower():
+            typer.echo(describe_db_error(exc, get_settings().database_url), err=True)
+            raise SystemExit(1) from None
+        raise
 
 
 def _db():
@@ -374,4 +421,4 @@ def public_key() -> None:
 
 
 if __name__ == "__main__":
-    app()
+    main()

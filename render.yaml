@@ -10,7 +10,10 @@
 # every project has to pin again.
 #
 # Database: the Render PostgreSQL below (paid plan), or any other PostgreSQL such as Neon: then delete the
-# `databases` section and set UESH_DATABASE_URL to your URL instead (postgresql://..., no quotes).
+# `databases` section and set UESH_DATABASE_URL to your URL instead (postgresql://..., no quotes). With Neon, use
+# the direct host (without -pooler) and keep the health check on /api/health/live so the database can suspend.
+# If the database is unreachable at start, the service exits with one line naming the host and the server's
+# reason (never the URL or password), e.g. Neon's "exceeded the quota".
 #
 # After the first deploy: sign in at the service URL with the owner email and password you entered, then copy the
 # release public key from Releases (projects pin it with `harness setup --trusted-key ...`).
@@ -44,6 +47,11 @@ services:
         sync: false
       - key: UESH_RUN_WORKER_IN_PROCESS
         value: "true"
+      # The worker publishes as soon as a release is approved in the panel; it checks the queue for jobs queued
+      # from elsewhere (`uesh-admin approve-curated` run from your machine) only this often. A long interval lets a
+      # serverless database such as Neon suspend between uses instead of running (and billing) around the clock.
+      - key: UESH_WORKER_IDLE_INTERVAL_SECONDS
+        value: "3600"
       # true: the owner approves the curated UESH rules at install and a signed release is published.
       # false: everything stays as drafts for review in the panel.
       - key: UESH_APPROVE_CURATED

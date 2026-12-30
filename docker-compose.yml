@@ -83,7 +83,8 @@ services:
   worker:
     image: uesh-api:local
     restart: unless-stopped
-    command: ["uesh-admin", "worker", "--interval", "2"]
+    # Separate worker for the bundled local PostgreSQL: polls every 2 s by default. The api container cannot wake it.
+    command: ["uesh-admin", "worker", "--interval", "${UESH_WORKER_POLL_SECONDS:-2}"]
     environment:
       <<: *uesh-env
     volumes:
@@ -138,7 +139,11 @@ services:
     environment:
       UESH_ENVIRONMENT: ${UESH_ENVIRONMENT:-prod}
       # Render passes postgresql://...; the app switches it to the psycopg driver, as it does here.
-      UESH_DATABASE_URL: postgresql://uesh:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@single-db:5432/uesh
+      # UESH_SINGLE_DATABASE_URL (in .env, never committed) runs this Render image against an external database such
+      # as Neon instead of single-db, to reproduce a production start locally.
+      UESH_DATABASE_URL: ${UESH_SINGLE_DATABASE_URL:-postgresql://uesh:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@single-db:5432/uesh}
+      # as on Render: woken by approvals, otherwise checks the publish queue once an hour
+      UESH_WORKER_IDLE_INTERVAL_SECONDS: ${UESH_WORKER_IDLE_INTERVAL_SECONDS:-3600}
       UESH_COOKIE_SECURE: ${UESH_COOKIE_SECURE:-true}
       UESH_ALLOW_SELF_APPROVAL: "false"
       UESH_CORS_ORIGINS: '["http://localhost:${UESH_SINGLE_PORT:-8081}"]'
@@ -149,6 +154,13 @@ services:
       PORT: "10000"
     ports:
       - "127.0.0.1:${UESH_SINGLE_PORT:-8081}:10000"
+    # The same probe as Render's health check: /live does not query the database, so a serverless one can suspend.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:10000/api/health/live', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
     volumes:
       - single-data:/var/data
     depends_on:

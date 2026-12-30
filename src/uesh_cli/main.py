@@ -47,10 +47,12 @@ from . import setup as setup_mod
 from .session import SessionStore
 from .sync import SyncError, cache_dir, load_active, sync as do_sync
 
-app = typer.Typer(no_args_is_help=True, add_completion=False,
+# Crash output never shows local variables: they can hold keys, tokens or file contents being scanned.
+app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_show_locals=False,
                   help="UESH local harness: verified policy, applicable rules, trusted checks, evidence.")
-rules_app = typer.Typer(no_args_is_help=True, help="Inspect applicable rules")
-adapters_app = typer.Typer(no_args_is_help=True, help="Manage generated agent instruction files")
+rules_app = typer.Typer(no_args_is_help=True, help="Inspect applicable rules", pretty_exceptions_show_locals=False)
+adapters_app = typer.Typer(no_args_is_help=True, help="Manage generated agent instruction files",
+                           pretty_exceptions_show_locals=False)
 app.add_typer(rules_app, name="rules")
 app.add_typer(adapters_app, name="adapters")
 

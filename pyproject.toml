@@ -31,7 +31,7 @@ dev = ["pytest>=9,<10", "httpx>=0.28,<0.29"]
 
 [project.scripts]
 harness = "uesh_cli.main:app"
-uesh-admin = "uesh_api.manage:app"
+uesh-admin = "uesh_api.manage:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

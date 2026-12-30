@@ -100,3 +100,10 @@ the allowance ran out. Since then the worker is woken by approvals instead, and 
 `/api/health/live`. If you hit the quota: upgrade the Neon plan or wait for the monthly reset (Neon console >
 Billing shows the date), set the Health Check Path to `/api/health/live`, and redeploy. While the database is
 unreachable the service stops at start-up on purpose; it never runs without its database.
+The log then shows one line such as `UESH: cannot connect to the database at HOST: the server refused the
+connection: Your account or project has exceeded the quota...`, never the URL or password (start-up commands do
+not print local variables).
+
+To reproduce a Render start on your machine with the same image, run
+`docker compose --env-file .env --profile single up --build single`; set `UESH_SINGLE_DATABASE_URL` in `.env`
+(never committed) to start it against an external database such as Neon instead of the bundled one.
