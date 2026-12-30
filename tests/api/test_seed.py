@@ -260,3 +260,109 @@ def test_a_pack_a_person_resaved_unchanged_still_follows_curated_rules_but_a_cha
     assert web["state"] == "draft" and {"rule_id": "SEC-SSRF-001", "version": 2} in [
         {"rule_id": i["rule_id"], "version": i["version"]} for i in web["items"]]
     assert ok(owner.get("/packs/security-baseline"))["versions"][-1]["state"] == "approved"
+
+
+def test_new_curated_rules_reach_a_pack_a_person_resaved_unchanged(app, login, tmp_path):
+    """Adding a rule to a shipped pack must not make a person-saved (but unchanged) pack look edited by hand."""
+    import shutil
+
+    import yaml
+
+    from uesh_api.seed import approve_curated
+
+    seed = tmp_path / "seed"
+    shutil.copytree(REPO / "seed", seed)
+    roots = [seed / "security", seed / "engineering"]
+    with dbmod.session_factory()() as s:
+        author = ensure_seed_author(s)
+        load_seeds(s, roots, author)
+        approve_curated(s, "owner@example.test")
+        s.commit()
+    owner, reviewer = login("owner"), login("reviewer")
+
+    def resave(key, drop=None):
+        p = ok(owner.post(f"/packs/{key}/versions", json={"change_reason": "re-saved"}), 201)
+        v = p["versions"][-1]
+        items = [i for i in v["items"] if i["rule_id"] != drop]
+        p = ok(owner.patch(f"/packs/{key}/versions/{v['version']}", json={
+            "revision": v["revision"], "items": [{"rule_id": i["rule_id"], "version": i["version"]} for i in items]}))
+        v = p["versions"][-1]
+        p = ok(owner.post(f"/packs/{key}/versions/{v['version']}/submit", json={"revision": v["revision"]}))
+        v = p["versions"][-1]
+        ok(reviewer.post(f"/packs/{key}/versions/{v['version']}/review",
+                         json={"decision": "approved", "content_hash": v["content_hash"]}))
+
+    resave("security-web-api")  # same rules, same pins
+    resave("security-baseline", drop="SEC-PATH-001")  # the owner removed a rule: their pack now
+
+    rules_path = seed / "security" / "rules.yaml"
+    rules = yaml.safe_load(rules_path.read_text(encoding="utf-8"))
+    template = next(r for r in rules if r["public_id"] == "SEC-HEADERS-001")
+    rules.append({**template, "public_id": "SEC-TEST-900", "name": "A rule added in a later UESH version"})
+    rules_path.write_text(yaml.safe_dump(rules, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    packs_path = seed / "security" / "packs.yaml"
+    packs = yaml.safe_load(packs_path.read_text(encoding="utf-8"))
+    for p in packs:
+        if p["key"] in ("security-web-api", "security-baseline"):
+            p["rules"].append("SEC-TEST-900")
+    packs_path.write_text(yaml.safe_dump(packs, sort_keys=False, allow_unicode=True), encoding="utf-8")
+
+    with dbmod.session_factory()() as s:
+        summary = load_seeds(s, roots, author)
+        s.commit()
+    assert summary["rules"] == 1 and summary["updated"] == 1  # the new rule, and security-web-api only
+    web = ok(owner.get("/packs/security-web-api"))["versions"][-1]
+    assert web["state"] == "draft" and "SEC-TEST-900" in {i["rule_id"] for i in web["items"]}
+    baseline = ok(owner.get("/packs/security-baseline"))["versions"][-1]
+    assert baseline["state"] == "approved" and "SEC-TEST-900" not in {i["rule_id"] for i in baseline["items"]}
+    with dbmod.session_factory()() as s:
+        result = approve_curated(s, "owner@example.test")
+        s.commit()
+    assert result["approved"]["rule"] == 1 and result["approved"]["pack"] == 1
+
+
+def test_an_approved_new_rule_still_reaches_a_resaved_pack_on_the_next_start(app, login, tmp_path):
+    """The rule was approved before the pack followed it (e.g. by an older seeder): the next start adds it."""
+    import shutil
+
+    import yaml
+
+    from uesh_api.seed import approve_curated
+
+    seed = tmp_path / "seed"
+    shutil.copytree(REPO / "seed", seed)
+    roots = [seed / "security", seed / "engineering"]
+    with dbmod.session_factory()() as s:
+        author = ensure_seed_author(s)
+        load_seeds(s, roots, author)
+        approve_curated(s, "owner@example.test")
+        s.commit()
+    owner, reviewer = login("owner"), login("reviewer")
+    p = ok(owner.post("/packs/security-web-api/versions", json={"change_reason": "re-saved"}), 201)
+    v = p["versions"][-1]
+    p = ok(owner.post(f"/packs/security-web-api/versions/{v['version']}/submit", json={"revision": v["revision"]}))
+    v = p["versions"][-1]
+    ok(reviewer.post(f"/packs/security-web-api/versions/{v['version']}/review",
+                     json={"decision": "approved", "content_hash": v["content_hash"]}))
+
+    rules_path = seed / "security" / "rules.yaml"
+    rules = yaml.safe_load(rules_path.read_text(encoding="utf-8"))
+    template = next(r for r in rules if r["public_id"] == "SEC-HEADERS-001")
+    rules.append({**template, "public_id": "SEC-TEST-901", "name": "A rule approved before its pack followed"})
+    rules_path.write_text(yaml.safe_dump(rules, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    with dbmod.session_factory()() as s:  # first start: the rule only (the pack list does not name it yet)
+        load_seeds(s, roots, author)
+        approve_curated(s, "owner@example.test")
+        s.commit()
+    assert ok(owner.get("/rules/SEC-TEST-901"))["latest"]["state"] == "approved"
+
+    packs_path = seed / "security" / "packs.yaml"
+    packs = yaml.safe_load(packs_path.read_text(encoding="utf-8"))
+    next(p for p in packs if p["key"] == "security-web-api")["rules"].append("SEC-TEST-901")
+    packs_path.write_text(yaml.safe_dump(packs, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    with dbmod.session_factory()() as s:
+        summary = load_seeds(s, roots, author)
+        s.commit()
+    assert summary["updated"] == 1
+    web = ok(owner.get("/packs/security-web-api"))["versions"][-1]
+    assert web["state"] == "draft" and "SEC-TEST-901" in {i["rule_id"] for i in web["items"]}

@@ -167,8 +167,18 @@ def _update_pack(db: Session, actor: Actor, pack: RulePack, rule_ids: list[str])
     if not _curated_only(pack.versions, actor):
         # A person saved a version of this pack. It is still curated content (and may follow new rule versions)
         # only if it holds exactly the shipped rules and pins nothing but UESH-authored rule versions; a pack
-        # whose rule list someone changed is theirs and stays as it is.
-        same_rules = {i.rule_version.rule.public_id for i in latest.items} == set(rule_ids)
+        # whose rule list someone changed is theirs and stays as it is. "The shipped rules" are the pack's seed
+        # list with or without the rules UESH added to it since: UESH-authored rules that were never in any version
+        # of this pack. A new UESH rule must not make an unchanged pack look edited by hand, while a rule a person
+        # took out (it was in an earlier version) keeps the pack theirs.
+        current = {i.rule_version.rule.public_id for i in latest.items}
+        ever = {i.rule_version.rule.public_id for v in pack.versions for i in v.items}
+        introduced = set()
+        for rid in set(rule_ids) - ever:
+            rule = db.execute(select(Rule).where(Rule.public_id == rid)).scalar_one()
+            if all(v.authored_by == actor.id for v in rule.versions):
+                introduced.add(rid)
+        same_rules = current in (set(rule_ids), set(rule_ids) - introduced)
         if not same_rules or any(i.rule_version.authored_by != actor.id for i in latest.items):
             return False
     want = []
