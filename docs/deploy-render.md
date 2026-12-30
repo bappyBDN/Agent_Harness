@@ -17,7 +17,7 @@ use another PostgreSQL such as Neon.
 | Dockerfile Path | `./docker/render.Dockerfile` |
 | Docker Build Context | `.` |
 | Docker Command / Start Command | leave empty (the image runs `/usr/local/bin/uesh-start`); if required, enter that |
-| Health Check Path | `/api/health/ready` |
+| Health Check Path | `/api/health/live` (not `/ready`: it queries the database on every probe, which keeps Neon from ever suspending) |
 | Instances | 1 (the publish worker runs inside the service) |
 
 ## Environment variables
@@ -30,6 +30,7 @@ use another PostgreSQL such as Neon.
 | `UESH_COOKIE_SECURE` | `true` |
 | `UESH_ALLOW_SELF_APPROVAL` | `false` |
 | `UESH_RUN_WORKER_IN_PROCESS` | `true` |
+| `UESH_WORKER_IDLE_INTERVAL_SECONDS` | Optional, default `3600`. The worker publishes as soon as a release is approved in the panel; it checks the queue for jobs queued from elsewhere (`uesh-admin approve-curated`) only this often. |
 | `UESH_APPROVE_CURATED` | `true` (the curated rules are approved and published at install) |
 | `UESH_BOOTSTRAP_OWNER_EMAIL` | Your email (first owner; used only while the database has no users) |
 | `UESH_BOOTSTRAP_PASSWORD` | A new password of 12+ characters. Delete it from Render after the first sign-in. |
@@ -89,3 +90,13 @@ database and a data volume, on http://localhost:8081.
   front of it, the per-address sign-in limits can be bypassed. The per-account limit and the
   per-email-and-address limit still apply.
 - One instance only.
+
+## Neon: "Your account or project has exceeded the quota"
+
+Neon's free plan includes a monthly amount of compute time, counted only while the database is awake; it
+suspends after a few minutes without queries. Before 2026-12-30 the publish worker queried the database every
+2 seconds and the health check path was `/api/health/ready` (a query per probe), so the database never slept and
+the allowance ran out. Since then the worker is woken by approvals instead, and Render should probe
+`/api/health/live`. If you hit the quota: upgrade the Neon plan or wait for the monthly reset (Neon console >
+Billing shows the date), set the Health Check Path to `/api/health/live`, and redeploy. While the database is
+unreachable the service stops at start-up on purpose; it never runs without its database.

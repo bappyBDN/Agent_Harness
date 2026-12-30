@@ -25,7 +25,9 @@ services:
     dockerfilePath: ./docker/render.Dockerfile
     dockerContext: .
     plan: starter  # free also works, but sleeps when idle (the first request after that is slow)
-    healthCheckPath: /api/health/ready
+    # /live does not touch the database: probing /ready (SELECT 1) every few seconds would keep a serverless
+    # database such as Neon from ever suspending, and use up its compute allowance.
+    healthCheckPath: /api/health/live
     envVars:
       - key: UESH_DATABASE_URL
         fromDatabase:

@@ -176,6 +176,7 @@ def publish_release(release_id: str, idempotency_key: str = Header(..., alias="I
     db.flush()
     log(db, actor, "release.publish_requested", "release", r.release_key, {"job": str(job.id)})
     db.commit()
+    rel.wake_worker()
     return job_out(job)
 
 

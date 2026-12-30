@@ -6,6 +6,7 @@ import logging
 import os
 import subprocess
 import threading
+from typing import ClassVar
 from datetime import timedelta
 from pathlib import Path
 
@@ -425,15 +426,61 @@ def process_pending(factory: sessionmaker, settings: Settings, max_jobs: int = 1
     return done
 
 
-class Worker(threading.Thread):
-    def __init__(self, factory: sessionmaker, settings: Settings, interval: float = 2.0):
-        super().__init__(daemon=True, name="uesh-publish-worker")
-        self.factory, self.settings, self.interval = factory, settings, interval
-        self.stop_event = threading.Event()
+# Follow-up checks after a wake-up: the request that queued the job may commit a moment after it calls wake().
+WAKE_RECHECKS = (1.0, 5.0, 15.0)
 
-    def run(self) -> None:  # pragma: no cover - timing loop
-        while not self.stop_event.wait(self.interval):
-            try:
-                process_pending(self.factory, self.settings)
-            except Exception:
-                log.exception("publish worker iteration failed")
+
+def wake_worker() -> None:
+    """Tell the in-process worker that a publish job was queued (no-op when the worker runs elsewhere)."""
+    if Worker.active is not None:
+        Worker.active.wake_event.set()
+
+
+class Worker(threading.Thread):
+    """In-process publish worker.
+
+    It checks the queue once at start, right after every wake_worker() call, and otherwise only every
+    ``idle_interval`` seconds (a safety net for jobs queued by another process, e.g. `uesh-admin approve-curated`).
+    It does not poll every few seconds: a serverless database such as Neon suspends only after minutes without
+    queries, and a tight loop would keep it running (and billed) around the clock.
+    """
+
+    active: ClassVar["Worker | None"] = None  # the running in-process worker, for wake_worker()
+
+    def __init__(self, factory: sessionmaker, settings: Settings, idle_interval: float | None = None):
+        super().__init__(daemon=True, name="uesh-publish-worker")
+        self.factory, self.settings = factory, settings
+        self.idle_interval = settings.worker_idle_interval_seconds if idle_interval is None else idle_interval
+        self.stop_event = threading.Event()
+        self.wake_event = threading.Event()
+
+    def start(self) -> None:
+        Worker.active = self
+        super().start()
+
+    def stop(self) -> None:
+        self.stop_event.set()
+        self.wake_event.set()
+
+    def _process(self) -> None:
+        try:
+            process_pending(self.factory, self.settings)
+        except Exception:
+            log.exception("publish worker iteration failed")
+
+    def run(self) -> None:
+        self._process()  # jobs queued before this start (bootstrap approve-curated, an interrupted publish)
+        while not self.stop_event.is_set():
+            woken = self.wake_event.wait(self.idle_interval)
+            if self.stop_event.is_set():
+                break
+            self.wake_event.clear()
+            if not woken:
+                self._process()
+                continue
+            for delay in WAKE_RECHECKS:
+                if self.stop_event.wait(delay):
+                    break
+                self._process()
+        if Worker.active is self:
+            Worker.active = None

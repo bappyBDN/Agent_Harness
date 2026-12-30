@@ -53,6 +53,9 @@ class Settings(BaseSettings):
     def public_key_file(self) -> Path:
         return self.signing_public_key_path or self.signing_key_path.with_suffix(".pub")
     run_worker_in_process: bool = True
+    # The in-process worker is woken when a release is queued; otherwise it checks the queue only this often.
+    # Keep it long on serverless databases (Neon suspends after minutes without queries).
+    worker_idle_interval_seconds: float = Field(default=3600.0, ge=60.0, le=86400.0)
 
     # Limits
     max_upload_bytes: int = 2 * 1024 * 1024

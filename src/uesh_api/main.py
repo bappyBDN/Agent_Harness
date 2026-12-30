@@ -37,7 +37,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             worker.start()
         yield
         if worker:
-            worker.stop_event.set()
+            worker.stop()
 
     app = FastAPI(title="UESH Admin API", version="0.1.0", lifespan=lifespan,
                   docs_url="/api/docs" if settings.environment != "prod" else None,
